@@ -1,0 +1,156 @@
+{
+  "id": "ph-flow-second-hold-position",
+  "section": "11.5.4",
+  "requirement": "waitlist-position-is-rank",
+  "kind": "flow",
+  "expect": "accept",
+  "notes": "The ranked second hold is the existing waitlist. Two more buyers queue for the provisionally held date; position is their rank among waiting buyers, and the holder is not an entry. No new rank field is needed. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270918_1500_main_hall",
+      "start": "2027-09-18T15:00:00-04:00",
+      "end": "2027-09-18T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ],
+      "state": "waitlist"
+    },
+    "hold": {
+      "id": "hold_ph_001",
+      "slot_id": "slot_20270918_1500_main_hall",
+      "service_id": "svc_example_hall_evening",
+      "expires_at": "2027-01-22T23:59:00-05:00",
+      "status": "active",
+      "provisional": true,
+      "challenge": {
+        "action": "ask_holder",
+        "response_window": "PT48H"
+      }
+    }
+  },
+  "when": [
+    {
+      "at": "2027-01-11T09:00:00-05:00",
+      "step": "join_waitlist",
+      "actor": "platform_2",
+      "with": {
+        "service_id": "svc_example_hall_evening",
+        "slot_id": "slot_20270918_1500_main_hall",
+        "buyer": {
+          "first_name": "Ben",
+          "last_name": "Example",
+          "email": "ben@example.com"
+        },
+        "provisional": true
+      },
+      "result": {
+        "entry": {
+          "id": "wl_ph_b",
+          "service_id": "svc_example_hall_evening",
+          "buyer": {
+            "first_name": "Ben",
+            "last_name": "Example",
+            "email": "ben@example.com"
+          },
+          "status": "waiting",
+          "position": 1,
+          "provisional": true,
+          "created_at": "2027-01-11T09:00:00-05:00"
+        }
+      }
+    },
+    {
+      "at": "2027-01-12T12:00:00-05:00",
+      "step": "join_waitlist",
+      "actor": "platform_3",
+      "with": {
+        "service_id": "svc_example_hall_evening",
+        "slot_id": "slot_20270918_1500_main_hall",
+        "buyer": {
+          "first_name": "Cy",
+          "last_name": "Example",
+          "email": "cy@example.com"
+        },
+        "provisional": true
+      },
+      "result": {
+        "entry": {
+          "id": "wl_ph_c",
+          "service_id": "svc_example_hall_evening",
+          "buyer": {
+            "first_name": "Cy",
+            "last_name": "Example",
+            "email": "cy@example.com"
+          },
+          "status": "waiting",
+          "position": 2,
+          "provisional": true,
+          "created_at": "2027-01-12T12:00:00-05:00"
+        }
+      }
+    }
+  ],
+  "then": {
+    "http_status": 201,
+    "positions": {
+      "wl_ph_b": 1,
+      "wl_ph_c": 2
+    },
+    "holder_is_entry": false,
+    "provisional_hold_unchanged": true,
+    "what_the_agent_can_say_to_ben": "The date is held by another buyer until 2027-01-22T23:59:00-05:00. You are first in line."
+  },
+  "wrong_answers": [
+    {
+      "behaviour": "count the holder as position 1",
+      "violates": "11.5.4",
+      "why": "Ben is told he is second in line when he is next. Platforms that read position differently give the same buyer different answers."
+    },
+    {
+      "behaviour": "reject the join with slot_unavailable because the slot is held",
+      "violates": "11.5.3 and 11.5.4",
+      "why": "The second hold is lost, and with it the business's fallback if the first buyer lets the date go."
+    },
+    {
+      "behaviour": "accept the join but drop provisional",
+      "violates": "11.5.4",
+      "why": "On promotion the plain waitlist rule applies, so Ben is booked outright instead of getting a hold. See ph-flow-promotion-yields-hold."
+    }
+  ]
+}

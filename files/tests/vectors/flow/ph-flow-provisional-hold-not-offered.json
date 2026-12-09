@@ -1,0 +1,98 @@
+{
+  "id": "ph-flow-provisional-hold-not-offered",
+  "section": "11.5.2",
+  "requirement": "no-silent-downgrade",
+  "kind": "flow",
+  "expect": "reject",
+  "notes": "The business does not grant provisional holds for this service. It must say so with provisional_hold_not_offered and create no hold. The code is registered in 11.5.7, which usp_check.py does not read for top-level outcome_code (it reads 9.4.2 and 11.4.9 only), so the code is asserted in then.messages and the vector carries no top-level outcome_code. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_brunch",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "at_booking",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270919_1000_main_hall",
+      "start": "2027-09-19T10:00:00-04:00",
+      "end": "2027-09-19T13:00:00-04:00",
+      "duration": "PT3H",
+      "state": "available",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ]
+    }
+  },
+  "when": [
+    {
+      "at": "2027-01-09T11:00:00-05:00",
+      "step": "hold_slot",
+      "with": {
+        "slot_id": "slot_20270919_1000_main_hall",
+        "service_id": "svc_example_hall_brunch",
+        "provisional": true
+      }
+    }
+  ],
+  "then": {
+    "http_status": 200,
+    "hold_created": false,
+    "messages": [
+      {
+        "type": "error",
+        "code": "provisional_hold_not_offered",
+        "content": "This slot cannot be held provisionally. No hold was created.",
+        "severity": "recoverable"
+      }
+    ],
+    "slot_state": "available",
+    "platform_may_retry": true,
+    "retry_guidance": "Request an ordinary hold (without provisional) if the buyer is ready to book now."
+  },
+  "wrong_answers": [
+    {
+      "behaviour": "return an ordinary 10-minute hold instead",
+      "violates": "11.5.2 No silent downgrade",
+      "why": "The platform asked for a two-week hold and gets one that lapses in 10 minutes. If it reads only status: active it tells the buyer the date is held. Either way the unrequested hold blocks the slot for everyone else."
+    },
+    {
+      "behaviour": "return slot_unavailable",
+      "violates": "11.5.7",
+      "why": "The slot is free. The platform drops a bookable date instead of offering an ordinary hold."
+    },
+    {
+      "behaviour": "grant a provisional hold capped at 10 minutes",
+      "violates": "11.5.2 TTL",
+      "why": "Same harm as a downgrade, but now labelled provisional."
+    }
+  ]
+}

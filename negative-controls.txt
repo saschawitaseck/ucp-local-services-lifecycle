@@ -1,0 +1,25 @@
+# Negative controls on the final patched tree (each run on a fresh copy; unmodified checker)
+## control 0: the patched tree as shipped
+== vectors
+vectors: ok (0 known issue(s))
+exit=0
+## control 1: one vector id no longer cited in specification.md
+== vectors
+  FAIL  VECTOR:ph-flow-second-hold-position:uncited: vector id is not cited anywhere in specification.md, so prose and vectors can drift apart unnoticed
+vectors: 1 failure(s), 0 known issue(s)
+exit=1
+## control 2: the new 11.5.7 code as top-level outcome_code
+== vectors
+  FAIL  VECTOR:ph-flow-provisional-hold-not-offered:outcome-undocumented: outcome_code 'provisional_hold_not_offered' is not in the 9.4.2 business-outcome table
+vectors: 1 failure(s), 0 known issue(s)
+exit=1
+## control 3: the existing 11.1.6 waitlist code offer_expired as top-level outcome_code
+== vectors
+  FAIL  VECTOR:ph-flow-promotion-yields-hold:outcome-undocumented: outcome_code 'offer_expired' is not in the 9.4.2 business-outcome table
+vectors: 1 failure(s), 0 known issue(s)
+exit=1
+## control 4: a business outcome asserting HTTP 409
+== vectors
+  FAIL  VECTOR:ph-flow-convert-after-expiry:outcome-status: business outcome asserts HTTP 409; 9.4.2 requires 200
+vectors: 1 failure(s), 0 known issue(s)
+exit=1

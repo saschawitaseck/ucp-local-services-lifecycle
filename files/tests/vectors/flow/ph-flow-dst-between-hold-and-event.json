@@ -1,0 +1,157 @@
+{
+  "id": "ph-flow-dst-between-hold-and-event",
+  "section": "11.5.6",
+  "requirement": "instant-arithmetic-across-dst",
+  "kind": "flow",
+  "expect": "accept",
+  "notes": "US daylight saving begins 2027-03-14 at 02:00 in America/New_York. A hold created on 8 March (-05:00) for 336 hours ends at 13:00 local on 22 March (-04:00), not 12:00. A 48-hour response window that starts on 13 March ends at 11:00 local on 15 March. The hold is created in winter for a September event, so its timestamps carry different offsets from the slot's. Only instants are compared (1.1), and the published expires_at is authoritative (11.5.2). All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270925_1500_main_hall",
+      "start": "2027-09-25T15:00:00-04:00",
+      "end": "2027-09-25T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "case": "expiry published across the transition",
+      "when": [
+        {
+          "at": "2027-03-08T12:00:00-05:00",
+          "step": "hold_slot",
+          "with": {
+            "slot_id": "slot_20270925_1500_main_hall",
+            "service_id": "svc_example_hall_evening",
+            "provisional": true
+          },
+          "result": {
+            "hold": {
+              "id": "hold_ph_005",
+              "slot_id": "slot_20270925_1500_main_hall",
+              "service_id": "svc_example_hall_evening",
+              "expires_at": "2027-03-22T13:00:00-04:00",
+              "status": "active",
+              "provisional": true,
+              "challenge": {
+                "action": "ask_holder",
+                "response_window": "PT48H"
+              }
+            }
+          }
+        },
+        {
+          "at": "2027-03-22T12:30:00-04:00",
+          "step": "create_booking",
+          "with": {
+            "hold_id": "hold_ph_005",
+            "service_id": "svc_example_hall_evening",
+            "slot_id": "slot_20270925_1500_main_hall",
+            "buyer": {
+              "first_name": "Ada",
+              "last_name": "Example",
+              "email": "ada@example.com"
+            }
+          }
+        }
+      ],
+      "then": {
+        "expires_at": "2027-03-22T13:00:00-04:00",
+        "expires_at_utc": "2027-03-22T17:00:00Z",
+        "conversion_at": "2027-03-22T12:30:00-04:00",
+        "conversion_at_utc": "2027-03-22T16:30:00Z",
+        "conversion_succeeds": true,
+        "booking_status": "requires_action"
+      }
+    },
+    {
+      "case": "challenge window across the transition",
+      "given": {
+        "hold": {
+          "id": "hold_ph_006",
+          "slot_id": "slot_20270925_1500_main_hall",
+          "service_id": "svc_example_hall_evening",
+          "expires_at": "2027-03-29T23:59:00-04:00",
+          "status": "active",
+          "provisional": true,
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      },
+      "when": [
+        {
+          "at": "2027-03-13T10:00:00-05:00",
+          "step": "business_challenges",
+          "hold_id": "hold_ph_006"
+        }
+      ],
+      "then": {
+        "expires_at": "2027-03-15T11:00:00-04:00",
+        "expires_at_utc": "2027-03-15T15:00:00Z",
+        "naive_wall_clock_answer": "2027-03-15T10:00:00-04:00",
+        "why": "PT48H after 2027-03-13T15:00:00Z is 2027-03-15T15:00:00Z. The wall-clock answer is one hour short of the published window."
+      }
+    }
+  ],
+  "then": {
+    "compare": "instants only",
+    "expires_at_authoritative": true
+  },
+  "wrong_answers": [
+    {
+      "behaviour": "platform recomputes expiry as 14 days later at the same wall-clock time (2027-03-22T12:00:00-04:00)",
+      "violates": "11.5.2 (published expires_at is authoritative) and 1.1",
+      "why": "The platform tells the buyer the hold lapsed at 12:00, and the business accepts the 12:30 conversion. Two systems disagree on whether the buyer holds the date."
+    },
+    {
+      "behaviour": "add the response window on the wall clock",
+      "violates": "1.1 and 11.5.5",
+      "why": "The holder gets 47 hours instead of the published 48, and a conversion in the last hour is wrongly refused."
+    },
+    {
+      "behaviour": "publish max_duration as P14D",
+      "violates": "11.5.1",
+      "why": "Whether P14D means 336 hours or 14 calendar days is ambiguous across this transition, so two implementations compute different bounds."
+    }
+  ]
+}

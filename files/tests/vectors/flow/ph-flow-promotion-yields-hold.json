@@ -1,0 +1,242 @@
+{
+  "id": "ph-flow-promotion-yields-hold",
+  "section": "11.5.4",
+  "requirement": "accept-offer-creates-provisional-hold",
+  "kind": "flow",
+  "expect": "accept",
+  "notes": "The delta against 11.1.3. The first buyer's provisional hold expires unconverted; the business offers the date to position 1 and holds the capacity for the offer window. Ben accepts. For a provisional entry, accepting creates a fresh provisional hold, bounded by max_duration from the accept instant, and no booking: Ben has not signed or paid anything yet. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270918_1500_main_hall",
+      "start": "2027-09-18T15:00:00-04:00",
+      "end": "2027-09-18T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ],
+      "state": "waitlist"
+    },
+    "hold": {
+      "id": "hold_ph_001",
+      "slot_id": "slot_20270918_1500_main_hall",
+      "service_id": "svc_example_hall_evening",
+      "expires_at": "2027-01-22T23:59:00-05:00",
+      "status": "active",
+      "provisional": true,
+      "challenge": {
+        "action": "ask_holder",
+        "response_window": "PT48H"
+      }
+    },
+    "waitlist": [
+      {
+        "id": "wl_ph_b",
+        "buyer": {
+          "first_name": "Ben",
+          "last_name": "Example",
+          "email": "ben@example.com"
+        },
+        "status": "waiting",
+        "position": 1,
+        "provisional": true
+      },
+      {
+        "id": "wl_ph_c",
+        "buyer": {
+          "first_name": "Cy",
+          "last_name": "Example",
+          "email": "cy@example.com"
+        },
+        "status": "waiting",
+        "position": 2,
+        "provisional": true
+      }
+    ]
+  },
+  "when": [
+    {
+      "at": "2027-01-22T23:59:00-05:00",
+      "step": "hold_lapses",
+      "result": {
+        "hold_status": "expired",
+        "offer": {
+          "entry_id": "wl_ph_b",
+          "status": "offered",
+          "offered_slot": {
+            "slot_id": "slot_20270918_1500_main_hall",
+            "start": "2027-09-18T15:00:00-04:00",
+            "end": "2027-09-18T23:00:00-04:00"
+          },
+          "offer_expires_at": "2027-01-25T23:59:00-05:00"
+        },
+        "webhooks": [
+          "waitlist.spot_offered (wl_ph_b)"
+        ]
+      }
+    },
+    {
+      "at": "2027-01-23T08:00:00-05:00",
+      "step": "hold_slot",
+      "actor": "platform_4",
+      "with": {
+        "slot_id": "slot_20270918_1500_main_hall",
+        "service_id": "svc_example_hall_evening"
+      },
+      "result": {
+        "messages": [
+          {
+            "type": "error",
+            "code": "slot_unavailable",
+            "content": "The requested slot is no longer available.",
+            "severity": "recoverable"
+          }
+        ]
+      },
+      "notes": "The offered capacity is reserved for wl_ph_b until offer_expires_at."
+    },
+    {
+      "at": "2027-01-23T11:00:00-05:00",
+      "step": "accept_offer",
+      "actor": "platform_2",
+      "entry_id": "wl_ph_b",
+      "result": {
+        "entry": {
+          "id": "wl_ph_b",
+          "status": "accepted",
+          "provisional": true
+        },
+        "hold": {
+          "id": "hold_ph_003",
+          "slot_id": "slot_20270918_1500_main_hall",
+          "service_id": "svc_example_hall_evening",
+          "expires_at": "2027-02-06T23:59:00-05:00",
+          "status": "active",
+          "provisional": true,
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        },
+        "webhooks": [
+          "waitlist.position_changed (wl_ph_c: 2 -> 1)"
+        ]
+      }
+    }
+  ],
+  "then": {
+    "http_status": 200,
+    "booking_created": false,
+    "response_members": [
+      "entry",
+      "hold"
+    ],
+    "new_hold_expires_at": "2027-02-06T23:59:00-05:00",
+    "latest_permitted_expires_at": "2027-02-13T11:00:00-05:00",
+    "positions_after": {
+      "wl_ph_c": 1
+    }
+  },
+  "cases": [
+    {
+      "case": "the holder releases early instead of letting the hold expire",
+      "when": [
+        {
+          "at": "2027-01-15T16:00:00-05:00",
+          "step": "release_slot",
+          "hold_id": "hold_ph_001",
+          "result": {
+            "hold_status": "released",
+            "offer": {
+              "entry_id": "wl_ph_b",
+              "status": "offered",
+              "offer_expires_at": "2027-01-18T16:00:00-05:00"
+            }
+          }
+        }
+      ],
+      "then": {
+        "same_as_expiry": true
+      }
+    },
+    {
+      "case": "Ben accepts after the offer window",
+      "when": [
+        {
+          "at": "2027-01-26T08:00:00-05:00",
+          "step": "accept_offer",
+          "entry_id": "wl_ph_b"
+        }
+      ],
+      "then": {
+        "hold_created": false,
+        "messages": [
+          {
+            "type": "error",
+            "code": "offer_expired",
+            "content": "The offered slot's acceptance window has passed.",
+            "severity": "recoverable"
+          }
+        ],
+        "next_offer": "wl_ph_c is offered the slot",
+        "note": "offer_expired is a 11.1.6 code, so it is asserted here and not as a top-level outcome_code."
+      }
+    }
+  ],
+  "wrong_answers": [
+    {
+      "behaviour": "create a booking on accept, as 11.1.3 does for ordinary entries",
+      "violates": "11.5.4 Accept creates a hold, not a booking",
+      "why": "Ben is booked for a September evening without signing the agreement or paying the deposit. His agent cannot tell him what he still has to do to keep the date."
+    },
+    {
+      "behaviour": "promote automatically with a new hold and no offer",
+      "violates": "11.5.4 Promotion",
+      "why": "Ben's clock starts before he knows he has the date, and a buyer who has moved on blocks it for weeks."
+    },
+    {
+      "behaviour": "give the promoted hold the first holder's remaining time",
+      "violates": "11.5.4",
+      "why": "After expiry the remaining time is zero, so the promotion is worthless."
+    },
+    {
+      "behaviour": "let another platform hold the date during the offer window",
+      "violates": "11.5.4 Promotion",
+      "why": "Ben accepts an offer for a date someone else now holds."
+    }
+  ]
+}

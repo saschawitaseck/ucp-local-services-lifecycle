@@ -1,0 +1,16 @@
+== schemas
+schemas: ok (0 known issue(s))
+# exit code: 0
+== refs
+refs: ok (0 known issue(s))
+# exit code: 0
+== coherence
+  checked 19 prose field table(s)
+  32 REST / 32 MCP / 32 §12 rows
+  33 OpenRPC code(s) / 33 Problem type(s) against 60 matrix entries
+coherence: ok (0 known issue(s))
+# exit code: 0
+# npm run build exit code: 0
+== authority
+authority: ok (0 known issue(s))
+# exit code: 0

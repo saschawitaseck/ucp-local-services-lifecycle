@@ -1,0 +1,191 @@
+{
+  "id": "ph-flow-provisional-hold-granted",
+  "section": "11.5.2",
+  "requirement": "provisional-ttl-bounded-by-max-duration",
+  "kind": "flow",
+  "expect": "accept",
+  "notes": "A date held for two weeks, eight months before the event. The 5-10 minute TTL SHOULD of 4.2 and 10.1.2 does not apply to a provisional hold; the bound is the published max_duration, counted from the creation instant. Everything else is 4.2: for a rental the resource is blocked, for a reservation the spots leave capacity.remaining at creation and come back at expiry. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "case": "rental: a whole hall for one evening",
+      "service": {
+        "id": "svc_example_hall_evening",
+        "type": "rental",
+        "requires_payment": true,
+        "payment_timing": "deposit_required",
+        "confirmation_mode": "auto"
+      },
+      "slot": {
+        "id": "slot_20270918_1500_main_hall",
+        "start": "2027-09-18T15:00:00-04:00",
+        "end": "2027-09-18T23:00:00-04:00",
+        "duration": "PT8H",
+        "resources": [
+          {
+            "id": "res_main_hall",
+            "type": "room",
+            "name": "Main Hall"
+          }
+        ],
+        "state": "available"
+      },
+      "when": [
+        {
+          "at": "2027-01-08T10:00:00-05:00",
+          "step": "hold_slot",
+          "with": {
+            "slot_id": "slot_20270918_1500_main_hall",
+            "service_id": "svc_example_hall_evening",
+            "provisional": true
+          },
+          "result": {
+            "hold": {
+              "id": "hold_ph_001",
+              "slot_id": "slot_20270918_1500_main_hall",
+              "service_id": "svc_example_hall_evening",
+              "expires_at": "2027-01-22T23:59:00-05:00",
+              "status": "active",
+              "provisional": true,
+              "challenge": {
+                "action": "ask_holder",
+                "response_window": "PT48H"
+              }
+            }
+          }
+        }
+      ],
+      "then": {
+        "hold_created": true,
+        "expires_at": "2027-01-22T23:59:00-05:00",
+        "latest_permitted_expires_at": "2027-01-29T10:00:00-05:00",
+        "hold_lifetime": "PT349H59M",
+        "slot_state_for_other_platforms": "waitlist (SHOULD, 11.5.3)"
+      }
+    },
+    {
+      "case": "reservation: 40 of 120 seats on a terrace for a group dinner",
+      "service": {
+        "id": "svc_example_terrace_dinner",
+        "type": "reservation",
+        "requires_payment": true,
+        "payment_timing": "deposit_required",
+        "confirmation_mode": "auto"
+      },
+      "slot": {
+        "id": "slot_20271009_1900_terrace",
+        "start": "2027-10-09T19:00:00-04:00",
+        "end": "2027-10-09T23:00:00-04:00",
+        "duration": "PT4H",
+        "state": "available",
+        "capacity": {
+          "total": 120,
+          "remaining": 120,
+          "held": 0
+        }
+      },
+      "when": [
+        {
+          "at": "2027-02-02T14:00:00-05:00",
+          "step": "hold_slot",
+          "with": {
+            "slot_id": "slot_20271009_1900_terrace",
+            "service_id": "svc_example_terrace_dinner",
+            "spots": 40,
+            "provisional": true
+          },
+          "result": {
+            "hold": {
+              "id": "hold_ph_002",
+              "slot_id": "slot_20271009_1900_terrace",
+              "service_id": "svc_example_terrace_dinner",
+              "spots": 40,
+              "expires_at": "2027-02-16T23:59:00-05:00",
+              "status": "active",
+              "provisional": true,
+              "challenge": {
+                "action": "ask_holder",
+                "response_window": "PT48H"
+              }
+            }
+          },
+          "capacity_after": {
+            "total": 120,
+            "remaining": 80,
+            "held": 40
+          }
+        },
+        {
+          "at": "2027-02-16T23:59:00-05:00",
+          "step": "hold_lapses",
+          "notes": "Not converted. The business marks the hold expired and returns the 40 spots.",
+          "capacity_after": {
+            "total": 120,
+            "remaining": 120,
+            "held": 0
+          }
+        }
+      ],
+      "then": {
+        "hold_status": "expired",
+        "slot_capacity_remaining": 120
+      }
+    }
+  ],
+  "then": {
+    "http_status": 200,
+    "ttl_recommendation_of_4_2_applies": false,
+    "expires_at_bound": "creation instant + max_duration",
+    "hold_echoes": [
+      "provisional",
+      "challenge"
+    ]
+  },
+  "wrong_answers": [
+    {
+      "behaviour": "apply the 5-10 minute TTL to a hold requested as provisional",
+      "violates": "11.5.2 TTL",
+      "why": "The hold dies before the buyer can visit the venue, and the agent has told the buyer the date is held for two weeks."
+    },
+    {
+      "behaviour": "set expires_at to the event start",
+      "violates": "11.5.2 TTL (max_duration)",
+      "why": "The date is blocked for eight months with no agreement and no deposit. That is a booking without a commitment, and nobody in the queue ever moves up."
+    },
+    {
+      "behaviour": "omit provisional and challenge from the returned hold",
+      "violates": "11.5.2",
+      "why": "The platform cannot tell a provisional hold from a short one, and cannot show the buyer the challenge rule they are agreeing to."
+    },
+    {
+      "behaviour": "for the reservation, decrement capacity only when the booking is created",
+      "violates": "4.2 Concurrent Holds",
+      "why": "Two weeks of 40 held seats are sold again to other groups, so the terrace is oversold when both convert."
+    }
+  ]
+}

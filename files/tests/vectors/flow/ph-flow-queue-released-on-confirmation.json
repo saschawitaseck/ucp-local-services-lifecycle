@@ -1,0 +1,206 @@
+{
+  "id": "ph-flow-queue-released-on-confirmation",
+  "section": "11.5.6",
+  "requirement": "queue-released-on-confirmed",
+  "kind": "flow",
+  "expect": "accept",
+  "notes": "Converting the hold creates a booking that still waits for the deposit (requires_action). The queue must not be released then, because the deposit can still fail. Entries stay waiting until the booking is confirmed, and then move to removed with a slot_unavailable warning. If the booking is canceled first, position 1 is offered the date. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270918_1500_main_hall",
+      "start": "2027-09-18T15:00:00-04:00",
+      "end": "2027-09-18T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ],
+      "state": "waitlist"
+    },
+    "hold": {
+      "id": "hold_ph_001",
+      "slot_id": "slot_20270918_1500_main_hall",
+      "service_id": "svc_example_hall_evening",
+      "expires_at": "2027-01-22T23:59:00-05:00",
+      "status": "active",
+      "provisional": true,
+      "challenge": {
+        "action": "ask_holder",
+        "response_window": "PT48H"
+      }
+    },
+    "waitlist": [
+      {
+        "id": "wl_ph_b",
+        "buyer": {
+          "first_name": "Ben",
+          "last_name": "Example",
+          "email": "ben@example.com"
+        },
+        "status": "waiting",
+        "position": 1,
+        "provisional": true
+      },
+      {
+        "id": "wl_ph_c",
+        "buyer": {
+          "first_name": "Cy",
+          "last_name": "Example",
+          "email": "cy@example.com"
+        },
+        "status": "waiting",
+        "position": 2,
+        "provisional": true
+      }
+    ]
+  },
+  "when": [
+    {
+      "at": "2027-01-15T14:00:00-05:00",
+      "step": "create_booking",
+      "actor": "platform_1",
+      "with": {
+        "hold_id": "hold_ph_001",
+        "service_id": "svc_example_hall_evening",
+        "slot_id": "slot_20270918_1500_main_hall",
+        "buyer": {
+          "first_name": "Ada",
+          "last_name": "Example",
+          "email": "ada@example.com"
+        }
+      },
+      "result": {
+        "booking": {
+          "id": "bk_ph_001",
+          "status": "requires_action",
+          "actions": [
+            {
+              "type": "payment",
+              "status": "pending",
+              "expires_at": "2027-01-18T14:00:00-05:00"
+            }
+          ]
+        },
+        "hold_status": "converted",
+        "waitlist_after": {
+          "wl_ph_b": "waiting",
+          "wl_ph_c": "waiting"
+        }
+      }
+    },
+    {
+      "at": "2027-01-16T10:00:00-05:00",
+      "step": "deposit_paid",
+      "result": {
+        "booking_status": "confirmed"
+      }
+    },
+    {
+      "at": "2027-01-16T10:00:00-05:00",
+      "step": "get_waitlist_entry",
+      "actor": "platform_2",
+      "entry_id": "wl_ph_b",
+      "result": {
+        "entry": {
+          "id": "wl_ph_b",
+          "status": "removed",
+          "provisional": true
+        },
+        "messages": [
+          {
+            "type": "warning",
+            "code": "slot_unavailable",
+            "content": "The requested slot is no longer available.",
+            "severity": "recoverable"
+          }
+        ]
+      }
+    }
+  ],
+  "then": {
+    "waitlist_released_at": "booking confirmed, not hold converted",
+    "entries_after_confirmation": {
+      "wl_ph_b": "removed",
+      "wl_ph_c": "removed"
+    },
+    "slot_offered_to_anyone": false
+  },
+  "cases": [
+    {
+      "case": "the deposit is never paid",
+      "when": [
+        {
+          "at": "2027-01-18T14:00:00-05:00",
+          "step": "payment_context_expires",
+          "result": {
+            "booking_status": "canceled",
+            "messages": [
+              {
+                "type": "error",
+                "code": "payment_expired",
+                "content": "The payment context has expired; booking was canceled.",
+                "severity": "recoverable"
+              }
+            ]
+          }
+        }
+      ],
+      "then": {
+        "wl_ph_b": "offered",
+        "wl_ph_c": "waiting (position 2)",
+        "why": "The date is free again and the queue is still there to receive it."
+      }
+    }
+  ],
+  "wrong_answers": [
+    {
+      "behaviour": "remove every entry as soon as the hold converts",
+      "violates": "11.5.6 Queue release on confirmation",
+      "why": "If the deposit then fails the date is empty and the buyers who wanted it have been told to look elsewhere."
+    },
+    {
+      "behaviour": "leave entries waiting after the booking is confirmed",
+      "violates": "11.5.6",
+      "why": "Ben and Cy keep waiting for a date that is gone, when they should be looking for another venue."
+    },
+    {
+      "behaviour": "mark entries removed with no message",
+      "violates": "11.5.6",
+      "why": "The agent cannot tell its buyer whether they left the queue themselves or the date was booked."
+    }
+  ]
+}

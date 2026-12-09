@@ -1,0 +1,202 @@
+{
+  "id": "ph-flow-challenge-deadline",
+  "section": "11.5.5",
+  "requirement": "challenge-shortens-to-response-window",
+  "kind": "flow",
+  "expect": "accept",
+  "notes": "The business published ask_holder with a 48-hour response window before the hold was taken. When it challenges, expires_at moves to challenged_at + response_window, never earlier and never later than the current expiry. What prompted the challenge is the business's decision and outside the protocol. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270918_1500_main_hall",
+      "start": "2027-09-18T15:00:00-04:00",
+      "end": "2027-09-18T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ],
+      "state": "waitlist"
+    },
+    "hold": {
+      "id": "hold_ph_001",
+      "slot_id": "slot_20270918_1500_main_hall",
+      "service_id": "svc_example_hall_evening",
+      "expires_at": "2027-01-22T23:59:00-05:00",
+      "status": "active",
+      "provisional": true,
+      "challenge": {
+        "action": "ask_holder",
+        "response_window": "PT48H"
+      }
+    },
+    "hold_created_at": "2027-01-08T10:00:00-05:00"
+  },
+  "when": [
+    {
+      "at": "2027-01-12T10:00:00-05:00",
+      "step": "business_challenges",
+      "hold_id": "hold_ph_001",
+      "result": {
+        "hold": {
+          "id": "hold_ph_001",
+          "slot_id": "slot_20270918_1500_main_hall",
+          "service_id": "svc_example_hall_evening",
+          "expires_at": "2027-01-14T10:00:00-05:00",
+          "status": "active",
+          "provisional": true,
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          },
+          "challenged_at": "2027-01-12T10:00:00-05:00"
+        }
+      }
+    },
+    {
+      "at": "2027-01-13T18:00:00-05:00",
+      "step": "create_booking",
+      "actor": "platform_1",
+      "with": {
+        "hold_id": "hold_ph_001",
+        "service_id": "svc_example_hall_evening",
+        "slot_id": "slot_20270918_1500_main_hall",
+        "buyer": {
+          "first_name": "Ada",
+          "last_name": "Example",
+          "email": "ada@example.com"
+        }
+      },
+      "result": {
+        "booking_status": "requires_action",
+        "hold_status": "converted"
+      }
+    }
+  ],
+  "then": {
+    "expires_at_after_challenge": "2027-01-14T10:00:00-05:00",
+    "earliest_permitted_expires_at": "2027-01-14T10:00:00-05:00",
+    "conversion_succeeds": true
+  },
+  "cases": [
+    {
+      "case": "the window would end after the original expiry",
+      "when": [
+        {
+          "at": "2027-01-21T12:00:00-05:00",
+          "step": "business_challenges",
+          "hold_id": "hold_ph_001"
+        }
+      ],
+      "then": {
+        "expires_at": "2027-01-22T23:59:00-05:00",
+        "challenged_at": "2027-01-21T12:00:00-05:00",
+        "why": "challenged_at + PT48H = 2027-01-23T12:00:00-05:00 is later than the current expiry, and expires_at never moves later."
+      }
+    },
+    {
+      "case": "the rule was none when the hold was created and ask_holder later",
+      "given": {
+        "hold": {
+          "id": "hold_ph_004",
+          "slot_id": "slot_20270918_1500_main_hall",
+          "service_id": "svc_example_hall_evening",
+          "expires_at": "2027-01-22T23:59:00-05:00",
+          "status": "active",
+          "provisional": true,
+          "challenge": {
+            "action": "none"
+          }
+        },
+        "hold_created_at": "2027-01-08T10:00:00-05:00",
+        "profile_changed_at": "2027-01-10T09:00:00-05:00",
+        "profile_challenge_after_change": {
+          "action": "ask_holder",
+          "response_window": "PT48H"
+        }
+      },
+      "when": [
+        {
+          "at": "2027-01-12T10:00:00-05:00",
+          "step": "business_challenges",
+          "hold_id": "hold_ph_004"
+        }
+      ],
+      "then": {
+        "challenge_permitted": false,
+        "expires_at": "2027-01-22T23:59:00-05:00",
+        "why": "The rule copied onto the hold at creation governs it."
+      }
+    },
+    {
+      "case": "the business challenges a second time",
+      "when": [
+        {
+          "at": "2027-01-13T10:00:00-05:00",
+          "step": "business_challenges",
+          "hold_id": "hold_ph_001"
+        }
+      ],
+      "then": {
+        "challenge_permitted": false,
+        "expires_at": "2027-01-14T10:00:00-05:00",
+        "why": "A hold is challenged at most once."
+      }
+    }
+  ],
+  "wrong_answers": [
+    {
+      "behaviour": "shorten to a deadline inside the published window, such as the same evening",
+      "violates": "11.5.5 ask_holder",
+      "why": "The buyer took the hold on the promise of 48 hours to decide."
+    },
+    {
+      "behaviour": "extend the hold to challenged_at + response_window when that is later",
+      "violates": "11.5.2 No silent extension",
+      "why": "A challenge meant to speed things up gives the holder extra days and delays everyone in the queue."
+    },
+    {
+      "behaviour": "apply the profile's current rule to a hold created under an earlier one",
+      "violates": "11.5.5",
+      "why": "The buyer was shown none when they took the hold. Changing the rule afterwards breaks the promise the agent made."
+    },
+    {
+      "behaviour": "treat the conversion at 2027-01-13T18:00:00-05:00 as late because the hold was challenged",
+      "violates": "4.2.1",
+      "why": "The hold is active until the new expires_at. A challenged hold converts like any other."
+    }
+  ]
+}

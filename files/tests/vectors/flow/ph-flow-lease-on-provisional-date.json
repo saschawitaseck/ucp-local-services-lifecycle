@@ -1,0 +1,140 @@
+{
+  "id": "ph-flow-lease-on-provisional-date",
+  "section": "11.5.3",
+  "requirement": "provisional-hold-blocks-overlapping-holds",
+  "kind": "flow",
+  "expect": "reject",
+  "outcome_code": "slot_unavailable",
+  "notes": "A second platform tries an ordinary hold on the same hall for an overlapping window while the provisional hold is active. 4.2's rental rule applies unchanged: overlapping holds on one resource are rejected with slot_unavailable. The conflict window is the slot, not the day: a morning slot that does not overlap is unaffected. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270918_1500_main_hall",
+      "start": "2027-09-18T15:00:00-04:00",
+      "end": "2027-09-18T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ],
+      "state": "waitlist"
+    },
+    "hold": {
+      "id": "hold_ph_001",
+      "slot_id": "slot_20270918_1500_main_hall",
+      "service_id": "svc_example_hall_evening",
+      "expires_at": "2027-01-22T23:59:00-05:00",
+      "status": "active",
+      "provisional": true,
+      "challenge": {
+        "action": "ask_holder",
+        "response_window": "PT48H"
+      }
+    }
+  },
+  "when": [
+    {
+      "at": "2027-01-10T19:00:00-05:00",
+      "step": "hold_slot",
+      "actor": "platform_2",
+      "with": {
+        "slot_id": "slot_20270918_1400_main_hall",
+        "service_id": "svc_example_hall_evening"
+      },
+      "notes": "slot_20270918_1400_main_hall is 14:00-22:00 on the same resource, overlapping 15:00-23:00.",
+      "slot": {
+        "id": "slot_20270918_1400_main_hall",
+        "start": "2027-09-18T14:00:00-04:00",
+        "end": "2027-09-18T22:00:00-04:00",
+        "resources": [
+          {
+            "id": "res_main_hall",
+            "type": "room",
+            "name": "Main Hall"
+          }
+        ]
+      }
+    }
+  ],
+  "then": {
+    "http_status": 200,
+    "outcome_code": "slot_unavailable",
+    "hold_created": false,
+    "provisional_hold_unchanged": true,
+    "slot_state_reported": "waitlist (SHOULD, 11.5.3)",
+    "retry_guidance": "Join the waitlist for slot_20270918_1500_main_hall with provisional: true, or pick another date."
+  },
+  "variants": [
+    {
+      "case": "non-overlapping morning slot on the same day",
+      "slot": {
+        "id": "slot_20270918_0800_main_hall",
+        "start": "2027-09-18T08:00:00-04:00",
+        "end": "2027-09-18T12:00:00-04:00",
+        "resources": [
+          {
+            "id": "res_main_hall",
+            "type": "room",
+            "name": "Main Hall"
+          }
+        ]
+      },
+      "expect": "accept",
+      "then": {
+        "hold_created": true,
+        "hold_ttl": "ordinary 4.2 hold; this vector does not fix its length",
+        "provisional_hold_unchanged": true
+      }
+    }
+  ],
+  "wrong_answers": [
+    {
+      "behaviour": "treat a provisional hold as soft and grant the overlapping hold",
+      "violates": "4.2 Concurrent Holds (rental)",
+      "why": "Two buyers are each told the evening is theirs. One finds out after they have planned around it."
+    },
+    {
+      "behaviour": "report the slot as available while it is provisionally held",
+      "violates": "11.5.3",
+      "why": "Agents keep proposing a date that cannot be held, and the second buyer is never told they can queue."
+    },
+    {
+      "behaviour": "reject the non-overlapping morning slot because the day is held",
+      "violates": "11.5.3",
+      "why": "The extension does not widen the conflict window. If the business wants the whole day, it publishes a whole-day slot."
+    }
+  ]
+}

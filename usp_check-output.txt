@@ -1,0 +1,9 @@
+# python tools/usp_check.py vectors
+# tree: wix/universal-scheduling-protocol c941ac7 + venue-holds.patch
+# tools/usp_check.py sha256: 325ec873faabedf9f370cfc498b3928154ce17becb663dd62bdc20b6fc865e41 (identical to c941ac7)
+# Python 3.12.3; jsonschema 4.26.0; run at 2026-12-09T17:11:21Z
+# ---- output ----
+== vectors
+vectors: ok (0 known issue(s))
+# ---- end of output ----
+# exit code: 0

@@ -1,0 +1,134 @@
+{
+  "id": "ph-flow-convert-after-expiry",
+  "section": "11.5.6",
+  "requirement": "no-grace-period",
+  "kind": "flow",
+  "expect": "reject",
+  "outcome_code": "hold_expired",
+  "notes": "The first buyer tries to convert eight hours after a two-week hold expired. The 4.2.1 failure matrix applies unchanged: hold_expired while the slot is still bookable by this buyer, slot_unavailable once it has been offered to position 1. Weeks of hold do not earn a grace period, because the queue moved at expires_at. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
+  "given": {
+    "business_timezone": "America/New_York",
+    "profile_capabilities": {
+      "dev.usp-protocol.services.availability": [
+        {
+          "version": "2026-08-20",
+          "holds": true
+        }
+      ],
+      "dev.usp-protocol.services.waitlist": [
+        {
+          "version": "2026-08-20"
+        }
+      ],
+      "dev.usp-protocol.services.provisional_holds": [
+        {
+          "version": "2026-08-20",
+          "max_duration": "PT504H",
+          "challenge": {
+            "action": "ask_holder",
+            "response_window": "PT48H"
+          }
+        }
+      ]
+    },
+    "service": {
+      "id": "svc_example_hall_evening",
+      "type": "rental",
+      "requires_payment": true,
+      "payment_timing": "deposit_required",
+      "confirmation_mode": "auto"
+    },
+    "slot": {
+      "id": "slot_20270918_1500_main_hall",
+      "start": "2027-09-18T15:00:00-04:00",
+      "end": "2027-09-18T23:00:00-04:00",
+      "duration": "PT8H",
+      "resources": [
+        {
+          "id": "res_main_hall",
+          "type": "room",
+          "name": "Main Hall"
+        }
+      ]
+    },
+    "hold": {
+      "id": "hold_ph_001",
+      "slot_id": "slot_20270918_1500_main_hall",
+      "service_id": "svc_example_hall_evening",
+      "expires_at": "2027-01-22T23:59:00-05:00",
+      "status": "expired",
+      "provisional": true,
+      "challenge": {
+        "action": "ask_holder",
+        "response_window": "PT48H"
+      }
+    },
+    "waitlist": []
+  },
+  "when": [
+    {
+      "at": "2027-01-23T08:00:00-05:00",
+      "step": "create_booking",
+      "actor": "platform_1",
+      "with": {
+        "hold_id": "hold_ph_001",
+        "service_id": "svc_example_hall_evening",
+        "slot_id": "slot_20270918_1500_main_hall",
+        "buyer": {
+          "first_name": "Ada",
+          "last_name": "Example",
+          "email": "ada@example.com"
+        }
+      }
+    }
+  ],
+  "then": {
+    "http_status": 200,
+    "outcome_code": "hold_expired",
+    "booking_created": false,
+    "hold_status": "expired",
+    "platform_may_retry": true,
+    "retry_guidance": "Request a new hold on the same slot; nobody else is waiting for it. Repeated re-holding is subject to the 10.1.2 backoff, and consecutive provisional holds are an open question (11.5.8)."
+  },
+  "variants": [
+    {
+      "case": "position 1 was offered the slot at expiry",
+      "given": {
+        "waitlist": [
+          {
+            "id": "wl_ph_b",
+            "status": "offered",
+            "position": 1,
+            "provisional": true,
+            "offer_expires_at": "2027-01-25T23:59:00-05:00"
+          }
+        ]
+      },
+      "then": {
+        "http_status": 200,
+        "outcome_code": "slot_unavailable",
+        "booking_created": false,
+        "hold_status": "expired",
+        "platform_may_retry": false,
+        "retry_guidance": "The buyer may join the waitlist."
+      }
+    }
+  ],
+  "wrong_answers": [
+    {
+      "behaviour": "honour the expired hold because it is only hours late",
+      "violates": "4.2.1 failure matrix",
+      "why": "In the variant the date is double-committed: Ben was offered it at expiry."
+    },
+    {
+      "behaviour": "return slot_unavailable when nobody is waiting",
+      "violates": "4.2.1 failure matrix",
+      "why": "The buyer is sent away from a date that is still free and could be re-held at once."
+    },
+    {
+      "behaviour": "silently create a new hold and book it",
+      "violates": "4.2.1 (a failed conversion creates no booking)",
+      "why": "The platform cannot tell a late conversion from an on-time one, and the agent reports the wrong story."
+    }
+  ]
+}

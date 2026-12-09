@@ -1,0 +1,1930 @@
+diff --git a/site-docs/extensions.md b/site-docs/extensions.md
+index 553de8d..1bcaac5 100644
+--- a/site-docs/extensions.md
++++ b/site-docs/extensions.md
+@@ -398,6 +398,34 @@ closed.
+ 
+ ---
+ 
++## Provisional Holds Extension (draft)
++
++**Capability:** `dev.usp-protocol.services.provisional_holds` (extends `dev.usp-protocol.services.availability`)
++
++A draft for services held for days or weeks before they are booked, such as a
++wedding or event venue holding a date while the buyer visits, signs and pays the
++deposit. Normative text: specification Section 11.5. The capability name and
++new members are proposals.
++
++It reuses what USP already has: the waitlist (`position` is the second hold's
++rank, `offer_expires_at` the promoted buyer's deadline), hold conversion
++unchanged, and a `before_confirmation` signature task plus `deposit_required`
++for what turns a hold into a booking. It adds three rules:
++
++| Rule | What changes |
++|---|---|
++| Provisional hold | Requested with `"provisional": true`. The 5 to 10 minute TTL recommendation does not apply; `expires_at` is bounded by the published `max_duration`. A refusal is `provisional_hold_not_offered`, never a silent short hold. |
++| Promotion | When the hold expires or is released, position 1 is offered the slot. Accepting a provisional entry creates a provisional hold, not a booking. |
++| Challenge rule | Published as `none` or `ask_holder` with a `response_window`, frozen on the hold at creation. A challenge shortens the hold to exactly the window, never further. |
++
++The queue is released when the booking is `confirmed`, not when the hold
++converts. Durations use hours only (`PT504H`, not `P21D`) so expiry has one
++answer across a daylight-saving change. Nine `ph-flow-*` vectors under
++`tests/vectors/flow/` pin these cases with their wrong answers; all durations in
++them are example values.
++
++---
++
+ ## Vendor Extensions
+ 
+ Vendors define custom capabilities under their reverse-domain namespace:
+diff --git a/specification.md b/specification.md
+index f918049..fddaeba 100644
+--- a/specification.md
++++ b/specification.md
+@@ -170,6 +170,7 @@ the [Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+     - [11.2 Buyer Calendar Free/Busy Extension](#112-buyer-calendar-freebusy-extension)
+     - [11.3 Pay-at-Service Settlement Extension](#113-pay-at-service-settlement-extension)
+     - [11.4 Booking Questions Extension](#114-booking-questions-extension)
++    - [11.5 Provisional Holds Extension](#115-provisional-holds-extension)
+ 
+ **PART V: APPENDICES**
+ 
+@@ -2447,6 +2448,11 @@ when they expire, are explicitly released, or are converted to a booking.
+ | `expires_at` | string  | **Yes**  | RFC 3339 expiration time. After this time, the hold is automatically released. Businesses **SHOULD** set hold TTL between 5 and 10 minutes.                                                                                       |
+ | `status`     | string  | **Yes**  | `active`: hold is in effect and the slot is reserved. `expired`: hold TTL has elapsed; the slot is released. `released`: hold was explicitly released by the platform. `converted`: hold was successfully converted to a booking. |
+ 
++> **Provisional holds:** When the provisional holds extension is negotiated, a
++> hold created with `"provisional": true` is bounded by the business's published
++> `max_duration` instead of the TTL recommendation above
++> ([Section 11.5.2](#1152-provisional-hold)).
++
+ #### Concurrent Holds
+ 
+ The business **MUST** enforce hold concurrency rules that match the service's
+@@ -8423,7 +8429,8 @@ Every row below is carried with HTTP `200 OK`.
+ Extension capabilities register their own business outcome codes in their own
+ sections; they are not repeated here. The waitlist extension's codes are in
+ [Section 11.1.6](#1116-error-codes), and the booking questions extension's codes
+-are in [Section 11.4.9](#1149-error-codes).
++are in [Section 11.4.9](#1149-error-codes), and the provisional holds
++extension's code is in [Section 11.5.7](#1157-error-codes).
+ 
+ `path` on every message is an RFC 9535 JSONPath expression in bracket form,
+ relative to the root of the containing request or response object (for example
+@@ -9028,7 +9035,9 @@ safeguards against hold abuse:
+   than a generic rate-limit or validation failure, so the platform can tell
+   "you already hold this" apart from "you are calling too often" and can
+   release an existing hold instead of backing off.
+-- **Short TTLs:** Hold TTL **SHOULD** be between 5 and 10 minutes.
++- **Short TTLs:** Hold TTL **SHOULD** be between 5 and 10 minutes. A
++  provisional hold ([Section 11.5.2](#1152-provisional-hold)) is bounded by its
++  published `max_duration` instead.
+ - **Backoff for repeated hold-and-release:** Businesses **SHOULD** implement
+   exponential backoff or temporary blocking for buyers who repeatedly acquire
+   and release holds without completing bookings.
+@@ -9953,6 +9962,11 @@ No request body. Response (HTTP 200): USP envelope only `{ messages? }`.
+ 
+ Accepting an offer **MUST** atomically create a booking for the offered slot. The response includes both the updated waitlist entry (status: `accepted`) and the newly created booking object. The `booking.id` field is always present in the response. For paid services, the booking's `actions` array will contain a `payment` action (see [Section 5.3](#53-operations) and [Section 8.5](#85-payment-integration)), which the platform processes via the normal payment flow.
+ 
++**Provisional entries.** When the provisional holds extension is negotiated and
++the entry carries `provisional: true`, the two requirements above are replaced
++by [Section 11.5.4](#1154-second-holds-through-the-waitlist): accepting creates a
++provisional hold and no booking.
++
+ Request body:
+ 
+ | Field     | Type   | Required | Description                                          |
+@@ -11375,6 +11389,253 @@ business outcomes, and the composed vector expands into ordinary flow cases
+ 
+ ---
+ 
++### 11.5 Provisional Holds Extension
++
++**Capability:** `dev.usp-protocol.services.provisional_holds` (extends `dev.usp-protocol.services.availability`)
++
++**Status:** draft for discussion. The capability name and the new members below
++are proposals; schemas and binding overlays follow once the text is agreed
++([Section 11.5.8](#1158-out-of-scope-and-open-questions)).
++
++Some services are held for days or weeks before they are booked. A local business such as a wedding or
++event venue typically holds a date while the buyer visits, reads the agreement
++and pays the deposit. A second buyer who wants the same date queues behind the
++first, and the business may ask the first holder to decide when a ready buyer
++appears. A [Section 4.2](#42-hold) hold cannot say this: its TTL **SHOULD** be
++5 to 10 minutes.
++
++This extension is built almost entirely from parts USP already has. The queue
++is the waitlist ([Section 11.1](#111-waitlist-extension)): `position` is the
++holder's rank and `offer_expires_at` is the promoted buyer's deadline.
++Conversion is [Section 4.2.1](#421-hold-conversion), unchanged. A signed
++agreement and a deposit are a `before_confirmation` booking-question set with an
++`external_task` of `task_type: "signature"`
++([Section 11.4.3](#1143-question-set-definitions)) and `payment_timing:
++"deposit_required"` ([Section 3.9](#39-service-policies)). What the extension adds is
++three rules:
++
++1. a **provisional hold** whose lifetime is bounded by a published maximum
++   instead of the 5 to 10 minute TTL;
++2. accepting a waitlist offer for a provisionally held slot creates a
++   provisional hold, **not** a booking;
++3. a **challenge rule**, published before any hold is taken, for shortening a
++   provisional hold when the business asks the holder to decide.
++
++Every duration in this section's examples and vectors is an example value. The
++extension fixes none.
++
++#### 11.5.1 Capability Declaration
++
++The business declares the extension in its profile, next to an availability
++capability that advertises `"holds": true`:
++
++```json
++"dev.usp-protocol.services.provisional_holds": [
++  {
++    "version": "2026-08-20",
++    "max_duration": "PT504H",
++    "challenge": { "action": "ask_holder", "response_window": "PT48H" }
++  }
++]
++```
++
++| Member                       | Type   | Required | Description |
++|------------------------------|--------|----------|-------------|
++| `max_duration`               | string | **Yes**  | ISO 8601 duration. Upper bound on the lifetime of any provisional hold, measured from the instant the hold is created. |
++| `challenge.action`           | string | **Yes**  | `none` or `ask_holder` ([Section 11.5.5](#1155-challenge-rule)). |
++| `challenge.response_window`  | string | Conditional | ISO 8601 duration. **REQUIRED** when `challenge.action` is `ask_holder`; **MUST NOT** be present otherwise. |
++
++`max_duration` and `response_window` **MUST** use only the hour, minute and
++second designators (for example `PT504H`, not `P21D`), so that adding them to an
++instant has exactly one answer across a daylight-saving transition
++([Section 1.1](#11-conventions)).
++
++A business that does not advertise `"holds": true` **MUST NOT** advertise this
++extension. The codes in [Section 11.5.7](#1157-error-codes) require it; a
++business that does not have it in the negotiated intersection **MUST NOT**
++emit them.
++
++#### 11.5.2 Provisional Hold
++
++A platform requests a provisional hold by adding `"provisional": true` to the
++Hold Slot request ([Section 4.3.2](#432-hold-slot---post-availabilityholds)).
++A platform **MUST NOT** send `provisional` unless this extension is in the
++negotiated intersection.
++
++When the business grants it, the returned Hold carries:
++
++| Member          | Type    | Description |
++|-----------------|---------|-------------|
++| `provisional`   | boolean | `true`. A hold without it is an ordinary [Section 4.2](#42-hold) hold. |
++| `challenge`     | object  | The business's `challenge` rule as published when the hold was created ([Section 11.5.5](#1155-challenge-rule)). |
++| `challenged_at` | string  | RFC 3339. Present once the hold has been challenged. |
++
++Rules:
++
++- **TTL.** The 5 to 10 minute TTL recommendation in [Section 4.2](#42-hold) and
++  [Section 10.1.2](#1012-hold-abuse-prevention) does not apply to a provisional
++  hold. Instead, `expires_at` **MUST NOT** be later than the creation instant
++  plus `max_duration`. The business picks the value; platforms **MUST** treat
++  the published `expires_at` as authoritative and **MUST NOT** recompute it from
++  `max_duration`.
++- **No silent downgrade.** A business that will not grant a provisional hold
++  for the requested slot **MUST** reject the request with
++  `provisional_hold_not_offered` and **MUST NOT** create any hold. It **MUST
++  NOT** return an ordinary short hold in place of the provisional one. The
++  platform may then request an ordinary hold.
++- **No silent extension.** This draft defines no way to extend a provisional
++  hold. A business **MUST NOT** move `expires_at` later.
++- **Everything else is [Section 4.2](#42-hold).** Concurrency, capacity
++  accounting and conversion apply unchanged, including the failure matrix in
++  [Section 4.2.1](#421-hold-conversion). The other safeguards of
++  [Section 10.1.2](#1012-hold-abuse-prevention) still apply.
++
++See [`ph-flow-provisional-hold-granted`](tests/vectors/flow/ph-flow-provisional-hold-granted.json)
++and [`ph-flow-provisional-hold-not-offered`](tests/vectors/flow/ph-flow-provisional-hold-not-offered.json).
++
++#### 11.5.3 Conflicts
++
++A provisional hold is a hold. For a `rental` service, a hold on the same
++resource that overlaps it in time **MUST** be rejected with `slot_unavailable`,
++exactly as in [Section 4.2](#42-hold). A hold that does not overlap it is
++unaffected, because the conflict window is the slot, not the calendar day. For
++a `reservation` service, the provisional hold's `spots` leave
++`capacity.remaining` when it is created and return on expiry or release.
++
++A business **MUST NOT** return a `rental` slot whose resource is provisionally
++held as `available` or `limited`. When the waitlist extension is negotiated it
++**SHOULD** return the slot as `waitlist`, so a second buyer can queue
++([Section 11.5.4](#1154-second-holds-through-the-waitlist)). For this purpose a
++provisionally held slot counts as fully booked.
++
++See [`ph-flow-lease-on-provisional-date`](tests/vectors/flow/ph-flow-lease-on-provisional-date.json).
++
++#### 11.5.4 Second Holds Through the Waitlist
++
++A second buyer queues for a provisionally held slot with Join Waitlist
++([Section 11.1.3](#1113-operations)), passing the `slot_id` and
++`"provisional": true`. The business echoes `provisional: true` on the
++WaitlistEntry. The holder is not a waitlist entry: `position` 1 is the next
++buyer in line.
++
++- **Promotion.** When the provisional hold expires or is released without
++  converting, the business **MUST** offer the slot to the eligible entry with the
++  lowest `position`: status `offered`, with `offered_slot` and
++  `offer_expires_at`. One queue order applies to every entry; an entry's
++  `provisional` member decides only what accepting creates. Until the offer is
++  accepted, declined or expires, the business **MUST NOT** let any other hold or
++  booking take the offered capacity. Once the offer is accepted, the remaining
++  entries move up, and the business **SHOULD** send `waitlist.position_changed`
++  ([Section 11.1.5](#1115-webhooks)).
++- **Accept creates a hold, not a booking.** For an entry with
++  `provisional: true`, Accept Offer **MUST** atomically create a provisional
++  hold for the offered slot instead of the booking that
++  [Section 11.1.3](#1113-operations) requires; for any other entry, Section
++  11.1.3 applies unchanged. The response is `{ entry, hold, messages? }`, with
++  the entry `accepted` and no `booking` member. The new hold's `expires_at` is
++  bounded by `max_duration` from the accept instant, and it converts through
++  [Section 4.2.1](#421-hold-conversion) like any other hold.
++- **Late accept.** An accept after `offer_expires_at` **MUST** be rejected with
++  `offer_expired` ([Section 11.1.6](#1116-error-codes)), creating no hold.
++
++See [`ph-flow-second-hold-position`](tests/vectors/flow/ph-flow-second-hold-position.json)
++and [`ph-flow-promotion-yields-hold`](tests/vectors/flow/ph-flow-promotion-yields-hold.json).
++
++#### 11.5.5 Challenge Rule
++
++The business publishes how it treats a provisional hold when it asks the holder
++to decide early. The rule in force when a hold is created is copied onto the
++hold as `challenge`. A later change to the profile **MUST NOT** apply to holds
++that already exist.
++
++- `none`: the business **MUST NOT** shorten the hold.
++- `ask_holder`: the business **MAY** challenge an active provisional hold once.
++  It sets `challenged_at` and moves `expires_at` to `challenged_at` plus
++  `response_window`, if that instant is earlier than the current `expires_at`.
++  Otherwise `expires_at` is unchanged. The business **MUST NOT** set an
++  `expires_at` earlier than `challenged_at` plus `response_window`.
++
++What prompts a challenge is the business's decision and is outside this
++protocol. What a challenge does to the hold is defined above, so the platform
++can show the buyer the rule before the hold is taken. A holder who converts
++before the new `expires_at` converts normally.
++
++See [`ph-flow-challenge-deadline`](tests/vectors/flow/ph-flow-challenge-deadline.json).
++
++#### 11.5.6 Conversion and Release
++
++- **After expiry.** A provisional hold converted after its `expires_at` follows
++  the [Section 4.2.1](#421-hold-conversion) failure matrix unchanged:
++  `hold_expired` if the slot is still bookable by this buyer, and
++  `slot_unavailable` if it has been offered to, held by or booked for someone
++  else. A long TTL does not earn a grace period.
++- **Queue release on confirmation.** Converting creates a booking that may still
++  wait for a signature or a deposit (`requires_action`). Provisional entries for
++  the slot stay `waiting` until that booking reaches `confirmed`. Then the
++  business **MUST** move every provisional entry the slot can no longer serve
++  to `removed`. A Get Entry for such an entry **MUST** carry a `slot_unavailable`
++  message with `type: "warning"`. If the booking is canceled before it is
++  confirmed, for example with `payment_expired`, the slot is promoted as in
++  [Section 11.5.4](#1154-second-holds-through-the-waitlist).
++
++See [`ph-flow-convert-after-expiry`](tests/vectors/flow/ph-flow-convert-after-expiry.json),
++[`ph-flow-queue-released-on-confirmation`](tests/vectors/flow/ph-flow-queue-released-on-confirmation.json)
++and [`ph-flow-dst-between-hold-and-event`](tests/vectors/flow/ph-flow-dst-between-hold-and-event.json).
++
++#### 11.5.7 Error Codes
++
++These codes require the `dev.usp-protocol.services.provisional_holds`
++capability. They are carried as `messages[]` entries with HTTP 200, like every
++business outcome ([Section 9.4.2](#942-business-outcome-codes)).
++
++| USP Error Code                 | Description                                                         | Applicable Operations | Severity      |
++|--------------------------------|---------------------------------------------------------------------|-----------------------|---------------|
++| `provisional_hold_not_offered` | The business does not grant a provisional hold for this slot. No hold was created. | Hold Slot | `recoverable` |
++
++#### 11.5.8 Out of Scope and Open Questions
++
++- **Telling the holder about a challenge.** USP has no hold event and no hold
++  read operation, so this draft does not say how the holder's platform learns
++  the new `expires_at`. The response window is counted from `challenged_at`.
++- **Extending a provisional hold.** Not defined; `expires_at` never moves later.
++- **Consecutive provisional holds.** A buyer whose provisional hold lapsed can
++  request a new one on the same slot. The backoff for repeated hold-and-release
++  in [Section 10.1.2](#1012-hold-abuse-prevention) applies, but whether a business
++  may or must refuse consecutive provisional holds by the same buyer on one slot
++  is open. Without such a rule, `max_duration` bounds a single hold, not a
++  buyer's total time on a date.
++- **Buyer identity and consent** for a hold that blocks a date for weeks. The
++  Hold Slot request carries no buyer today.
++- **Schemas and bindings.** `provisional`, `challenge` and `challenged_at` on
++  `Hold`, `provisional` on the Hold Slot request and on `WaitlistEntry`, the
++  capability entry, and the OpenAPI and OpenRPC overlays.
++- **Cancellation and deposit policy after confirmation.** Not touched here.
++
++#### 11.5.9 Conformance Vectors
++
++All the vectors are `flow` vectors of `rental` or `reservation` services, with
++lead times of months and fictional data. Each one records the plausible wrong
++answers.
++
++| Vector | What it pins down |
++|---|---|
++| [`ph-flow-provisional-hold-granted`](tests/vectors/flow/ph-flow-provisional-hold-granted.json) | A hold that lasts days, bounded by `max_duration`, for a `rental` date and for `reservation` capacity. |
++| [`ph-flow-provisional-hold-not-offered`](tests/vectors/flow/ph-flow-provisional-hold-not-offered.json) | A refusal creates no hold. It is never downgraded silently to a 10-minute hold. |
++| [`ph-flow-lease-on-provisional-date`](tests/vectors/flow/ph-flow-lease-on-provisional-date.json) | An ordinary hold that overlaps a provisional hold gets `slot_unavailable`; one that does not overlap it is unaffected. |
++| [`ph-flow-second-hold-position`](tests/vectors/flow/ph-flow-second-hold-position.json) | Waitlist `position` is the second hold's rank. The holder is not position 1. |
++| [`ph-flow-promotion-yields-hold`](tests/vectors/flow/ph-flow-promotion-yields-hold.json) | On expiry or release, position 1 is offered. Accepting yields a fresh provisional hold, not a booking. |
++| [`ph-flow-challenge-deadline`](tests/vectors/flow/ph-flow-challenge-deadline.json) | `ask_holder` shortens the hold to exactly the response window, never further and never longer. The rule is frozen at creation. |
++| [`ph-flow-convert-after-expiry`](tests/vectors/flow/ph-flow-convert-after-expiry.json) | Weeks of hold earn no grace period: `hold_expired`, or `slot_unavailable` once position 1 has the offer. |
++| [`ph-flow-queue-released-on-confirmation`](tests/vectors/flow/ph-flow-queue-released-on-confirmation.json) | The queue is released when the booking is confirmed, not when the hold converts. |
++| [`ph-flow-dst-between-hold-and-event`](tests/vectors/flow/ph-flow-dst-between-hold-and-event.json) | Expiry and response window across a DST change are instant arithmetic, and the published `expires_at` wins. |
++
++Codes from this section and from [Section 11.1.6](#1116-error-codes) are asserted
++inside `then`, not as a top-level `outcome_code`. `tools/usp_check.py vectors`
++accepts a top-level `outcome_code` only from [Section 9.4.2](#942-business-outcome-codes)
++and [Section 11.4.9](#1149-error-codes).
++
++---
++
+ 
+ ## 12. Operation Reference
+ 
+diff --git a/tests/vectors/flow/ph-flow-challenge-deadline.json b/tests/vectors/flow/ph-flow-challenge-deadline.json
+new file mode 100644
+index 0000000..5a6b286
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-challenge-deadline.json
+@@ -0,0 +1,202 @@
++{
++  "id": "ph-flow-challenge-deadline",
++  "section": "11.5.5",
++  "requirement": "challenge-shortens-to-response-window",
++  "kind": "flow",
++  "expect": "accept",
++  "notes": "The business published ask_holder with a 48-hour response window before the hold was taken. When it challenges, expires_at moves to challenged_at + response_window, never earlier and never later than the current expiry. What prompted the challenge is the business's decision and outside the protocol. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270918_1500_main_hall",
++      "start": "2027-09-18T15:00:00-04:00",
++      "end": "2027-09-18T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ],
++      "state": "waitlist"
++    },
++    "hold": {
++      "id": "hold_ph_001",
++      "slot_id": "slot_20270918_1500_main_hall",
++      "service_id": "svc_example_hall_evening",
++      "expires_at": "2027-01-22T23:59:00-05:00",
++      "status": "active",
++      "provisional": true,
++      "challenge": {
++        "action": "ask_holder",
++        "response_window": "PT48H"
++      }
++    },
++    "hold_created_at": "2027-01-08T10:00:00-05:00"
++  },
++  "when": [
++    {
++      "at": "2027-01-12T10:00:00-05:00",
++      "step": "business_challenges",
++      "hold_id": "hold_ph_001",
++      "result": {
++        "hold": {
++          "id": "hold_ph_001",
++          "slot_id": "slot_20270918_1500_main_hall",
++          "service_id": "svc_example_hall_evening",
++          "expires_at": "2027-01-14T10:00:00-05:00",
++          "status": "active",
++          "provisional": true,
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          },
++          "challenged_at": "2027-01-12T10:00:00-05:00"
++        }
++      }
++    },
++    {
++      "at": "2027-01-13T18:00:00-05:00",
++      "step": "create_booking",
++      "actor": "platform_1",
++      "with": {
++        "hold_id": "hold_ph_001",
++        "service_id": "svc_example_hall_evening",
++        "slot_id": "slot_20270918_1500_main_hall",
++        "buyer": {
++          "first_name": "Ada",
++          "last_name": "Example",
++          "email": "ada@example.com"
++        }
++      },
++      "result": {
++        "booking_status": "requires_action",
++        "hold_status": "converted"
++      }
++    }
++  ],
++  "then": {
++    "expires_at_after_challenge": "2027-01-14T10:00:00-05:00",
++    "earliest_permitted_expires_at": "2027-01-14T10:00:00-05:00",
++    "conversion_succeeds": true
++  },
++  "cases": [
++    {
++      "case": "the window would end after the original expiry",
++      "when": [
++        {
++          "at": "2027-01-21T12:00:00-05:00",
++          "step": "business_challenges",
++          "hold_id": "hold_ph_001"
++        }
++      ],
++      "then": {
++        "expires_at": "2027-01-22T23:59:00-05:00",
++        "challenged_at": "2027-01-21T12:00:00-05:00",
++        "why": "challenged_at + PT48H = 2027-01-23T12:00:00-05:00 is later than the current expiry, and expires_at never moves later."
++      }
++    },
++    {
++      "case": "the rule was none when the hold was created and ask_holder later",
++      "given": {
++        "hold": {
++          "id": "hold_ph_004",
++          "slot_id": "slot_20270918_1500_main_hall",
++          "service_id": "svc_example_hall_evening",
++          "expires_at": "2027-01-22T23:59:00-05:00",
++          "status": "active",
++          "provisional": true,
++          "challenge": {
++            "action": "none"
++          }
++        },
++        "hold_created_at": "2027-01-08T10:00:00-05:00",
++        "profile_changed_at": "2027-01-10T09:00:00-05:00",
++        "profile_challenge_after_change": {
++          "action": "ask_holder",
++          "response_window": "PT48H"
++        }
++      },
++      "when": [
++        {
++          "at": "2027-01-12T10:00:00-05:00",
++          "step": "business_challenges",
++          "hold_id": "hold_ph_004"
++        }
++      ],
++      "then": {
++        "challenge_permitted": false,
++        "expires_at": "2027-01-22T23:59:00-05:00",
++        "why": "The rule copied onto the hold at creation governs it."
++      }
++    },
++    {
++      "case": "the business challenges a second time",
++      "when": [
++        {
++          "at": "2027-01-13T10:00:00-05:00",
++          "step": "business_challenges",
++          "hold_id": "hold_ph_001"
++        }
++      ],
++      "then": {
++        "challenge_permitted": false,
++        "expires_at": "2027-01-14T10:00:00-05:00",
++        "why": "A hold is challenged at most once."
++      }
++    }
++  ],
++  "wrong_answers": [
++    {
++      "behaviour": "shorten to a deadline inside the published window, such as the same evening",
++      "violates": "11.5.5 ask_holder",
++      "why": "The buyer took the hold on the promise of 48 hours to decide."
++    },
++    {
++      "behaviour": "extend the hold to challenged_at + response_window when that is later",
++      "violates": "11.5.2 No silent extension",
++      "why": "A challenge meant to speed things up gives the holder extra days and delays everyone in the queue."
++    },
++    {
++      "behaviour": "apply the profile's current rule to a hold created under an earlier one",
++      "violates": "11.5.5",
++      "why": "The buyer was shown none when they took the hold. Changing the rule afterwards breaks the promise the agent made."
++    },
++    {
++      "behaviour": "treat the conversion at 2027-01-13T18:00:00-05:00 as late because the hold was challenged",
++      "violates": "4.2.1",
++      "why": "The hold is active until the new expires_at. A challenged hold converts like any other."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-convert-after-expiry.json b/tests/vectors/flow/ph-flow-convert-after-expiry.json
+new file mode 100644
+index 0000000..bf044e1
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-convert-after-expiry.json
+@@ -0,0 +1,134 @@
++{
++  "id": "ph-flow-convert-after-expiry",
++  "section": "11.5.6",
++  "requirement": "no-grace-period",
++  "kind": "flow",
++  "expect": "reject",
++  "outcome_code": "hold_expired",
++  "notes": "The first buyer tries to convert eight hours after a two-week hold expired. The 4.2.1 failure matrix applies unchanged: hold_expired while the slot is still bookable by this buyer, slot_unavailable once it has been offered to position 1. Weeks of hold do not earn a grace period, because the queue moved at expires_at. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270918_1500_main_hall",
++      "start": "2027-09-18T15:00:00-04:00",
++      "end": "2027-09-18T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ]
++    },
++    "hold": {
++      "id": "hold_ph_001",
++      "slot_id": "slot_20270918_1500_main_hall",
++      "service_id": "svc_example_hall_evening",
++      "expires_at": "2027-01-22T23:59:00-05:00",
++      "status": "expired",
++      "provisional": true,
++      "challenge": {
++        "action": "ask_holder",
++        "response_window": "PT48H"
++      }
++    },
++    "waitlist": []
++  },
++  "when": [
++    {
++      "at": "2027-01-23T08:00:00-05:00",
++      "step": "create_booking",
++      "actor": "platform_1",
++      "with": {
++        "hold_id": "hold_ph_001",
++        "service_id": "svc_example_hall_evening",
++        "slot_id": "slot_20270918_1500_main_hall",
++        "buyer": {
++          "first_name": "Ada",
++          "last_name": "Example",
++          "email": "ada@example.com"
++        }
++      }
++    }
++  ],
++  "then": {
++    "http_status": 200,
++    "outcome_code": "hold_expired",
++    "booking_created": false,
++    "hold_status": "expired",
++    "platform_may_retry": true,
++    "retry_guidance": "Request a new hold on the same slot; nobody else is waiting for it. Repeated re-holding is subject to the 10.1.2 backoff, and consecutive provisional holds are an open question (11.5.8)."
++  },
++  "variants": [
++    {
++      "case": "position 1 was offered the slot at expiry",
++      "given": {
++        "waitlist": [
++          {
++            "id": "wl_ph_b",
++            "status": "offered",
++            "position": 1,
++            "provisional": true,
++            "offer_expires_at": "2027-01-25T23:59:00-05:00"
++          }
++        ]
++      },
++      "then": {
++        "http_status": 200,
++        "outcome_code": "slot_unavailable",
++        "booking_created": false,
++        "hold_status": "expired",
++        "platform_may_retry": false,
++        "retry_guidance": "The buyer may join the waitlist."
++      }
++    }
++  ],
++  "wrong_answers": [
++    {
++      "behaviour": "honour the expired hold because it is only hours late",
++      "violates": "4.2.1 failure matrix",
++      "why": "In the variant the date is double-committed: Ben was offered it at expiry."
++    },
++    {
++      "behaviour": "return slot_unavailable when nobody is waiting",
++      "violates": "4.2.1 failure matrix",
++      "why": "The buyer is sent away from a date that is still free and could be re-held at once."
++    },
++    {
++      "behaviour": "silently create a new hold and book it",
++      "violates": "4.2.1 (a failed conversion creates no booking)",
++      "why": "The platform cannot tell a late conversion from an on-time one, and the agent reports the wrong story."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-dst-between-hold-and-event.json b/tests/vectors/flow/ph-flow-dst-between-hold-and-event.json
+new file mode 100644
+index 0000000..21b5c34
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-dst-between-hold-and-event.json
+@@ -0,0 +1,157 @@
++{
++  "id": "ph-flow-dst-between-hold-and-event",
++  "section": "11.5.6",
++  "requirement": "instant-arithmetic-across-dst",
++  "kind": "flow",
++  "expect": "accept",
++  "notes": "US daylight saving begins 2027-03-14 at 02:00 in America/New_York. A hold created on 8 March (-05:00) for 336 hours ends at 13:00 local on 22 March (-04:00), not 12:00. A 48-hour response window that starts on 13 March ends at 11:00 local on 15 March. The hold is created in winter for a September event, so its timestamps carry different offsets from the slot's. Only instants are compared (1.1), and the published expires_at is authoritative (11.5.2). All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270925_1500_main_hall",
++      "start": "2027-09-25T15:00:00-04:00",
++      "end": "2027-09-25T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ]
++    }
++  },
++  "cases": [
++    {
++      "case": "expiry published across the transition",
++      "when": [
++        {
++          "at": "2027-03-08T12:00:00-05:00",
++          "step": "hold_slot",
++          "with": {
++            "slot_id": "slot_20270925_1500_main_hall",
++            "service_id": "svc_example_hall_evening",
++            "provisional": true
++          },
++          "result": {
++            "hold": {
++              "id": "hold_ph_005",
++              "slot_id": "slot_20270925_1500_main_hall",
++              "service_id": "svc_example_hall_evening",
++              "expires_at": "2027-03-22T13:00:00-04:00",
++              "status": "active",
++              "provisional": true,
++              "challenge": {
++                "action": "ask_holder",
++                "response_window": "PT48H"
++              }
++            }
++          }
++        },
++        {
++          "at": "2027-03-22T12:30:00-04:00",
++          "step": "create_booking",
++          "with": {
++            "hold_id": "hold_ph_005",
++            "service_id": "svc_example_hall_evening",
++            "slot_id": "slot_20270925_1500_main_hall",
++            "buyer": {
++              "first_name": "Ada",
++              "last_name": "Example",
++              "email": "ada@example.com"
++            }
++          }
++        }
++      ],
++      "then": {
++        "expires_at": "2027-03-22T13:00:00-04:00",
++        "expires_at_utc": "2027-03-22T17:00:00Z",
++        "conversion_at": "2027-03-22T12:30:00-04:00",
++        "conversion_at_utc": "2027-03-22T16:30:00Z",
++        "conversion_succeeds": true,
++        "booking_status": "requires_action"
++      }
++    },
++    {
++      "case": "challenge window across the transition",
++      "given": {
++        "hold": {
++          "id": "hold_ph_006",
++          "slot_id": "slot_20270925_1500_main_hall",
++          "service_id": "svc_example_hall_evening",
++          "expires_at": "2027-03-29T23:59:00-04:00",
++          "status": "active",
++          "provisional": true,
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      },
++      "when": [
++        {
++          "at": "2027-03-13T10:00:00-05:00",
++          "step": "business_challenges",
++          "hold_id": "hold_ph_006"
++        }
++      ],
++      "then": {
++        "expires_at": "2027-03-15T11:00:00-04:00",
++        "expires_at_utc": "2027-03-15T15:00:00Z",
++        "naive_wall_clock_answer": "2027-03-15T10:00:00-04:00",
++        "why": "PT48H after 2027-03-13T15:00:00Z is 2027-03-15T15:00:00Z. The wall-clock answer is one hour short of the published window."
++      }
++    }
++  ],
++  "then": {
++    "compare": "instants only",
++    "expires_at_authoritative": true
++  },
++  "wrong_answers": [
++    {
++      "behaviour": "platform recomputes expiry as 14 days later at the same wall-clock time (2027-03-22T12:00:00-04:00)",
++      "violates": "11.5.2 (published expires_at is authoritative) and 1.1",
++      "why": "The platform tells the buyer the hold lapsed at 12:00, and the business accepts the 12:30 conversion. Two systems disagree on whether the buyer holds the date."
++    },
++    {
++      "behaviour": "add the response window on the wall clock",
++      "violates": "1.1 and 11.5.5",
++      "why": "The holder gets 47 hours instead of the published 48, and a conversion in the last hour is wrongly refused."
++    },
++    {
++      "behaviour": "publish max_duration as P14D",
++      "violates": "11.5.1",
++      "why": "Whether P14D means 336 hours or 14 calendar days is ambiguous across this transition, so two implementations compute different bounds."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-lease-on-provisional-date.json b/tests/vectors/flow/ph-flow-lease-on-provisional-date.json
+new file mode 100644
+index 0000000..ebb74a9
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-lease-on-provisional-date.json
+@@ -0,0 +1,140 @@
++{
++  "id": "ph-flow-lease-on-provisional-date",
++  "section": "11.5.3",
++  "requirement": "provisional-hold-blocks-overlapping-holds",
++  "kind": "flow",
++  "expect": "reject",
++  "outcome_code": "slot_unavailable",
++  "notes": "A second platform tries an ordinary hold on the same hall for an overlapping window while the provisional hold is active. 4.2's rental rule applies unchanged: overlapping holds on one resource are rejected with slot_unavailable. The conflict window is the slot, not the day: a morning slot that does not overlap is unaffected. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270918_1500_main_hall",
++      "start": "2027-09-18T15:00:00-04:00",
++      "end": "2027-09-18T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ],
++      "state": "waitlist"
++    },
++    "hold": {
++      "id": "hold_ph_001",
++      "slot_id": "slot_20270918_1500_main_hall",
++      "service_id": "svc_example_hall_evening",
++      "expires_at": "2027-01-22T23:59:00-05:00",
++      "status": "active",
++      "provisional": true,
++      "challenge": {
++        "action": "ask_holder",
++        "response_window": "PT48H"
++      }
++    }
++  },
++  "when": [
++    {
++      "at": "2027-01-10T19:00:00-05:00",
++      "step": "hold_slot",
++      "actor": "platform_2",
++      "with": {
++        "slot_id": "slot_20270918_1400_main_hall",
++        "service_id": "svc_example_hall_evening"
++      },
++      "notes": "slot_20270918_1400_main_hall is 14:00-22:00 on the same resource, overlapping 15:00-23:00.",
++      "slot": {
++        "id": "slot_20270918_1400_main_hall",
++        "start": "2027-09-18T14:00:00-04:00",
++        "end": "2027-09-18T22:00:00-04:00",
++        "resources": [
++          {
++            "id": "res_main_hall",
++            "type": "room",
++            "name": "Main Hall"
++          }
++        ]
++      }
++    }
++  ],
++  "then": {
++    "http_status": 200,
++    "outcome_code": "slot_unavailable",
++    "hold_created": false,
++    "provisional_hold_unchanged": true,
++    "slot_state_reported": "waitlist (SHOULD, 11.5.3)",
++    "retry_guidance": "Join the waitlist for slot_20270918_1500_main_hall with provisional: true, or pick another date."
++  },
++  "variants": [
++    {
++      "case": "non-overlapping morning slot on the same day",
++      "slot": {
++        "id": "slot_20270918_0800_main_hall",
++        "start": "2027-09-18T08:00:00-04:00",
++        "end": "2027-09-18T12:00:00-04:00",
++        "resources": [
++          {
++            "id": "res_main_hall",
++            "type": "room",
++            "name": "Main Hall"
++          }
++        ]
++      },
++      "expect": "accept",
++      "then": {
++        "hold_created": true,
++        "hold_ttl": "ordinary 4.2 hold; this vector does not fix its length",
++        "provisional_hold_unchanged": true
++      }
++    }
++  ],
++  "wrong_answers": [
++    {
++      "behaviour": "treat a provisional hold as soft and grant the overlapping hold",
++      "violates": "4.2 Concurrent Holds (rental)",
++      "why": "Two buyers are each told the evening is theirs. One finds out after they have planned around it."
++    },
++    {
++      "behaviour": "report the slot as available while it is provisionally held",
++      "violates": "11.5.3",
++      "why": "Agents keep proposing a date that cannot be held, and the second buyer is never told they can queue."
++    },
++    {
++      "behaviour": "reject the non-overlapping morning slot because the day is held",
++      "violates": "11.5.3",
++      "why": "The extension does not widen the conflict window. If the business wants the whole day, it publishes a whole-day slot."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-promotion-yields-hold.json b/tests/vectors/flow/ph-flow-promotion-yields-hold.json
+new file mode 100644
+index 0000000..f501a07
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-promotion-yields-hold.json
+@@ -0,0 +1,242 @@
++{
++  "id": "ph-flow-promotion-yields-hold",
++  "section": "11.5.4",
++  "requirement": "accept-offer-creates-provisional-hold",
++  "kind": "flow",
++  "expect": "accept",
++  "notes": "The delta against 11.1.3. The first buyer's provisional hold expires unconverted; the business offers the date to position 1 and holds the capacity for the offer window. Ben accepts. For a provisional entry, accepting creates a fresh provisional hold, bounded by max_duration from the accept instant, and no booking: Ben has not signed or paid anything yet. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270918_1500_main_hall",
++      "start": "2027-09-18T15:00:00-04:00",
++      "end": "2027-09-18T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ],
++      "state": "waitlist"
++    },
++    "hold": {
++      "id": "hold_ph_001",
++      "slot_id": "slot_20270918_1500_main_hall",
++      "service_id": "svc_example_hall_evening",
++      "expires_at": "2027-01-22T23:59:00-05:00",
++      "status": "active",
++      "provisional": true,
++      "challenge": {
++        "action": "ask_holder",
++        "response_window": "PT48H"
++      }
++    },
++    "waitlist": [
++      {
++        "id": "wl_ph_b",
++        "buyer": {
++          "first_name": "Ben",
++          "last_name": "Example",
++          "email": "ben@example.com"
++        },
++        "status": "waiting",
++        "position": 1,
++        "provisional": true
++      },
++      {
++        "id": "wl_ph_c",
++        "buyer": {
++          "first_name": "Cy",
++          "last_name": "Example",
++          "email": "cy@example.com"
++        },
++        "status": "waiting",
++        "position": 2,
++        "provisional": true
++      }
++    ]
++  },
++  "when": [
++    {
++      "at": "2027-01-22T23:59:00-05:00",
++      "step": "hold_lapses",
++      "result": {
++        "hold_status": "expired",
++        "offer": {
++          "entry_id": "wl_ph_b",
++          "status": "offered",
++          "offered_slot": {
++            "slot_id": "slot_20270918_1500_main_hall",
++            "start": "2027-09-18T15:00:00-04:00",
++            "end": "2027-09-18T23:00:00-04:00"
++          },
++          "offer_expires_at": "2027-01-25T23:59:00-05:00"
++        },
++        "webhooks": [
++          "waitlist.spot_offered (wl_ph_b)"
++        ]
++      }
++    },
++    {
++      "at": "2027-01-23T08:00:00-05:00",
++      "step": "hold_slot",
++      "actor": "platform_4",
++      "with": {
++        "slot_id": "slot_20270918_1500_main_hall",
++        "service_id": "svc_example_hall_evening"
++      },
++      "result": {
++        "messages": [
++          {
++            "type": "error",
++            "code": "slot_unavailable",
++            "content": "The requested slot is no longer available.",
++            "severity": "recoverable"
++          }
++        ]
++      },
++      "notes": "The offered capacity is reserved for wl_ph_b until offer_expires_at."
++    },
++    {
++      "at": "2027-01-23T11:00:00-05:00",
++      "step": "accept_offer",
++      "actor": "platform_2",
++      "entry_id": "wl_ph_b",
++      "result": {
++        "entry": {
++          "id": "wl_ph_b",
++          "status": "accepted",
++          "provisional": true
++        },
++        "hold": {
++          "id": "hold_ph_003",
++          "slot_id": "slot_20270918_1500_main_hall",
++          "service_id": "svc_example_hall_evening",
++          "expires_at": "2027-02-06T23:59:00-05:00",
++          "status": "active",
++          "provisional": true,
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        },
++        "webhooks": [
++          "waitlist.position_changed (wl_ph_c: 2 -> 1)"
++        ]
++      }
++    }
++  ],
++  "then": {
++    "http_status": 200,
++    "booking_created": false,
++    "response_members": [
++      "entry",
++      "hold"
++    ],
++    "new_hold_expires_at": "2027-02-06T23:59:00-05:00",
++    "latest_permitted_expires_at": "2027-02-13T11:00:00-05:00",
++    "positions_after": {
++      "wl_ph_c": 1
++    }
++  },
++  "cases": [
++    {
++      "case": "the holder releases early instead of letting the hold expire",
++      "when": [
++        {
++          "at": "2027-01-15T16:00:00-05:00",
++          "step": "release_slot",
++          "hold_id": "hold_ph_001",
++          "result": {
++            "hold_status": "released",
++            "offer": {
++              "entry_id": "wl_ph_b",
++              "status": "offered",
++              "offer_expires_at": "2027-01-18T16:00:00-05:00"
++            }
++          }
++        }
++      ],
++      "then": {
++        "same_as_expiry": true
++      }
++    },
++    {
++      "case": "Ben accepts after the offer window",
++      "when": [
++        {
++          "at": "2027-01-26T08:00:00-05:00",
++          "step": "accept_offer",
++          "entry_id": "wl_ph_b"
++        }
++      ],
++      "then": {
++        "hold_created": false,
++        "messages": [
++          {
++            "type": "error",
++            "code": "offer_expired",
++            "content": "The offered slot's acceptance window has passed.",
++            "severity": "recoverable"
++          }
++        ],
++        "next_offer": "wl_ph_c is offered the slot",
++        "note": "offer_expired is a 11.1.6 code, so it is asserted here and not as a top-level outcome_code."
++      }
++    }
++  ],
++  "wrong_answers": [
++    {
++      "behaviour": "create a booking on accept, as 11.1.3 does for ordinary entries",
++      "violates": "11.5.4 Accept creates a hold, not a booking",
++      "why": "Ben is booked for a September evening without signing the agreement or paying the deposit. His agent cannot tell him what he still has to do to keep the date."
++    },
++    {
++      "behaviour": "promote automatically with a new hold and no offer",
++      "violates": "11.5.4 Promotion",
++      "why": "Ben's clock starts before he knows he has the date, and a buyer who has moved on blocks it for weeks."
++    },
++    {
++      "behaviour": "give the promoted hold the first holder's remaining time",
++      "violates": "11.5.4",
++      "why": "After expiry the remaining time is zero, so the promotion is worthless."
++    },
++    {
++      "behaviour": "let another platform hold the date during the offer window",
++      "violates": "11.5.4 Promotion",
++      "why": "Ben accepts an offer for a date someone else now holds."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-provisional-hold-granted.json b/tests/vectors/flow/ph-flow-provisional-hold-granted.json
+new file mode 100644
+index 0000000..08f0cf6
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-provisional-hold-granted.json
+@@ -0,0 +1,191 @@
++{
++  "id": "ph-flow-provisional-hold-granted",
++  "section": "11.5.2",
++  "requirement": "provisional-ttl-bounded-by-max-duration",
++  "kind": "flow",
++  "expect": "accept",
++  "notes": "A date held for two weeks, eight months before the event. The 5-10 minute TTL SHOULD of 4.2 and 10.1.2 does not apply to a provisional hold; the bound is the published max_duration, counted from the creation instant. Everything else is 4.2: for a rental the resource is blocked, for a reservation the spots leave capacity.remaining at creation and come back at expiry. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    }
++  },
++  "cases": [
++    {
++      "case": "rental: a whole hall for one evening",
++      "service": {
++        "id": "svc_example_hall_evening",
++        "type": "rental",
++        "requires_payment": true,
++        "payment_timing": "deposit_required",
++        "confirmation_mode": "auto"
++      },
++      "slot": {
++        "id": "slot_20270918_1500_main_hall",
++        "start": "2027-09-18T15:00:00-04:00",
++        "end": "2027-09-18T23:00:00-04:00",
++        "duration": "PT8H",
++        "resources": [
++          {
++            "id": "res_main_hall",
++            "type": "room",
++            "name": "Main Hall"
++          }
++        ],
++        "state": "available"
++      },
++      "when": [
++        {
++          "at": "2027-01-08T10:00:00-05:00",
++          "step": "hold_slot",
++          "with": {
++            "slot_id": "slot_20270918_1500_main_hall",
++            "service_id": "svc_example_hall_evening",
++            "provisional": true
++          },
++          "result": {
++            "hold": {
++              "id": "hold_ph_001",
++              "slot_id": "slot_20270918_1500_main_hall",
++              "service_id": "svc_example_hall_evening",
++              "expires_at": "2027-01-22T23:59:00-05:00",
++              "status": "active",
++              "provisional": true,
++              "challenge": {
++                "action": "ask_holder",
++                "response_window": "PT48H"
++              }
++            }
++          }
++        }
++      ],
++      "then": {
++        "hold_created": true,
++        "expires_at": "2027-01-22T23:59:00-05:00",
++        "latest_permitted_expires_at": "2027-01-29T10:00:00-05:00",
++        "hold_lifetime": "PT349H59M",
++        "slot_state_for_other_platforms": "waitlist (SHOULD, 11.5.3)"
++      }
++    },
++    {
++      "case": "reservation: 40 of 120 seats on a terrace for a group dinner",
++      "service": {
++        "id": "svc_example_terrace_dinner",
++        "type": "reservation",
++        "requires_payment": true,
++        "payment_timing": "deposit_required",
++        "confirmation_mode": "auto"
++      },
++      "slot": {
++        "id": "slot_20271009_1900_terrace",
++        "start": "2027-10-09T19:00:00-04:00",
++        "end": "2027-10-09T23:00:00-04:00",
++        "duration": "PT4H",
++        "state": "available",
++        "capacity": {
++          "total": 120,
++          "remaining": 120,
++          "held": 0
++        }
++      },
++      "when": [
++        {
++          "at": "2027-02-02T14:00:00-05:00",
++          "step": "hold_slot",
++          "with": {
++            "slot_id": "slot_20271009_1900_terrace",
++            "service_id": "svc_example_terrace_dinner",
++            "spots": 40,
++            "provisional": true
++          },
++          "result": {
++            "hold": {
++              "id": "hold_ph_002",
++              "slot_id": "slot_20271009_1900_terrace",
++              "service_id": "svc_example_terrace_dinner",
++              "spots": 40,
++              "expires_at": "2027-02-16T23:59:00-05:00",
++              "status": "active",
++              "provisional": true,
++              "challenge": {
++                "action": "ask_holder",
++                "response_window": "PT48H"
++              }
++            }
++          },
++          "capacity_after": {
++            "total": 120,
++            "remaining": 80,
++            "held": 40
++          }
++        },
++        {
++          "at": "2027-02-16T23:59:00-05:00",
++          "step": "hold_lapses",
++          "notes": "Not converted. The business marks the hold expired and returns the 40 spots.",
++          "capacity_after": {
++            "total": 120,
++            "remaining": 120,
++            "held": 0
++          }
++        }
++      ],
++      "then": {
++        "hold_status": "expired",
++        "slot_capacity_remaining": 120
++      }
++    }
++  ],
++  "then": {
++    "http_status": 200,
++    "ttl_recommendation_of_4_2_applies": false,
++    "expires_at_bound": "creation instant + max_duration",
++    "hold_echoes": [
++      "provisional",
++      "challenge"
++    ]
++  },
++  "wrong_answers": [
++    {
++      "behaviour": "apply the 5-10 minute TTL to a hold requested as provisional",
++      "violates": "11.5.2 TTL",
++      "why": "The hold dies before the buyer can visit the venue, and the agent has told the buyer the date is held for two weeks."
++    },
++    {
++      "behaviour": "set expires_at to the event start",
++      "violates": "11.5.2 TTL (max_duration)",
++      "why": "The date is blocked for eight months with no agreement and no deposit. That is a booking without a commitment, and nobody in the queue ever moves up."
++    },
++    {
++      "behaviour": "omit provisional and challenge from the returned hold",
++      "violates": "11.5.2",
++      "why": "The platform cannot tell a provisional hold from a short one, and cannot show the buyer the challenge rule they are agreeing to."
++    },
++    {
++      "behaviour": "for the reservation, decrement capacity only when the booking is created",
++      "violates": "4.2 Concurrent Holds",
++      "why": "Two weeks of 40 held seats are sold again to other groups, so the terrace is oversold when both convert."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-provisional-hold-not-offered.json b/tests/vectors/flow/ph-flow-provisional-hold-not-offered.json
+new file mode 100644
+index 0000000..99d84af
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-provisional-hold-not-offered.json
+@@ -0,0 +1,98 @@
++{
++  "id": "ph-flow-provisional-hold-not-offered",
++  "section": "11.5.2",
++  "requirement": "no-silent-downgrade",
++  "kind": "flow",
++  "expect": "reject",
++  "notes": "The business does not grant provisional holds for this service. It must say so with provisional_hold_not_offered and create no hold. The code is registered in 11.5.7, which usp_check.py does not read for top-level outcome_code (it reads 9.4.2 and 11.4.9 only), so the code is asserted in then.messages and the vector carries no top-level outcome_code. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_brunch",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "at_booking",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270919_1000_main_hall",
++      "start": "2027-09-19T10:00:00-04:00",
++      "end": "2027-09-19T13:00:00-04:00",
++      "duration": "PT3H",
++      "state": "available",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ]
++    }
++  },
++  "when": [
++    {
++      "at": "2027-01-09T11:00:00-05:00",
++      "step": "hold_slot",
++      "with": {
++        "slot_id": "slot_20270919_1000_main_hall",
++        "service_id": "svc_example_hall_brunch",
++        "provisional": true
++      }
++    }
++  ],
++  "then": {
++    "http_status": 200,
++    "hold_created": false,
++    "messages": [
++      {
++        "type": "error",
++        "code": "provisional_hold_not_offered",
++        "content": "This slot cannot be held provisionally. No hold was created.",
++        "severity": "recoverable"
++      }
++    ],
++    "slot_state": "available",
++    "platform_may_retry": true,
++    "retry_guidance": "Request an ordinary hold (without provisional) if the buyer is ready to book now."
++  },
++  "wrong_answers": [
++    {
++      "behaviour": "return an ordinary 10-minute hold instead",
++      "violates": "11.5.2 No silent downgrade",
++      "why": "The platform asked for a two-week hold and gets one that lapses in 10 minutes. If it reads only status: active it tells the buyer the date is held. Either way the unrequested hold blocks the slot for everyone else."
++    },
++    {
++      "behaviour": "return slot_unavailable",
++      "violates": "11.5.7",
++      "why": "The slot is free. The platform drops a bookable date instead of offering an ordinary hold."
++    },
++    {
++      "behaviour": "grant a provisional hold capped at 10 minutes",
++      "violates": "11.5.2 TTL",
++      "why": "Same harm as a downgrade, but now labelled provisional."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-queue-released-on-confirmation.json b/tests/vectors/flow/ph-flow-queue-released-on-confirmation.json
+new file mode 100644
+index 0000000..ab9218e
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-queue-released-on-confirmation.json
+@@ -0,0 +1,206 @@
++{
++  "id": "ph-flow-queue-released-on-confirmation",
++  "section": "11.5.6",
++  "requirement": "queue-released-on-confirmed",
++  "kind": "flow",
++  "expect": "accept",
++  "notes": "Converting the hold creates a booking that still waits for the deposit (requires_action). The queue must not be released then, because the deposit can still fail. Entries stay waiting until the booking is confirmed, and then move to removed with a slot_unavailable warning. If the booking is canceled first, position 1 is offered the date. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270918_1500_main_hall",
++      "start": "2027-09-18T15:00:00-04:00",
++      "end": "2027-09-18T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ],
++      "state": "waitlist"
++    },
++    "hold": {
++      "id": "hold_ph_001",
++      "slot_id": "slot_20270918_1500_main_hall",
++      "service_id": "svc_example_hall_evening",
++      "expires_at": "2027-01-22T23:59:00-05:00",
++      "status": "active",
++      "provisional": true,
++      "challenge": {
++        "action": "ask_holder",
++        "response_window": "PT48H"
++      }
++    },
++    "waitlist": [
++      {
++        "id": "wl_ph_b",
++        "buyer": {
++          "first_name": "Ben",
++          "last_name": "Example",
++          "email": "ben@example.com"
++        },
++        "status": "waiting",
++        "position": 1,
++        "provisional": true
++      },
++      {
++        "id": "wl_ph_c",
++        "buyer": {
++          "first_name": "Cy",
++          "last_name": "Example",
++          "email": "cy@example.com"
++        },
++        "status": "waiting",
++        "position": 2,
++        "provisional": true
++      }
++    ]
++  },
++  "when": [
++    {
++      "at": "2027-01-15T14:00:00-05:00",
++      "step": "create_booking",
++      "actor": "platform_1",
++      "with": {
++        "hold_id": "hold_ph_001",
++        "service_id": "svc_example_hall_evening",
++        "slot_id": "slot_20270918_1500_main_hall",
++        "buyer": {
++          "first_name": "Ada",
++          "last_name": "Example",
++          "email": "ada@example.com"
++        }
++      },
++      "result": {
++        "booking": {
++          "id": "bk_ph_001",
++          "status": "requires_action",
++          "actions": [
++            {
++              "type": "payment",
++              "status": "pending",
++              "expires_at": "2027-01-18T14:00:00-05:00"
++            }
++          ]
++        },
++        "hold_status": "converted",
++        "waitlist_after": {
++          "wl_ph_b": "waiting",
++          "wl_ph_c": "waiting"
++        }
++      }
++    },
++    {
++      "at": "2027-01-16T10:00:00-05:00",
++      "step": "deposit_paid",
++      "result": {
++        "booking_status": "confirmed"
++      }
++    },
++    {
++      "at": "2027-01-16T10:00:00-05:00",
++      "step": "get_waitlist_entry",
++      "actor": "platform_2",
++      "entry_id": "wl_ph_b",
++      "result": {
++        "entry": {
++          "id": "wl_ph_b",
++          "status": "removed",
++          "provisional": true
++        },
++        "messages": [
++          {
++            "type": "warning",
++            "code": "slot_unavailable",
++            "content": "The requested slot is no longer available.",
++            "severity": "recoverable"
++          }
++        ]
++      }
++    }
++  ],
++  "then": {
++    "waitlist_released_at": "booking confirmed, not hold converted",
++    "entries_after_confirmation": {
++      "wl_ph_b": "removed",
++      "wl_ph_c": "removed"
++    },
++    "slot_offered_to_anyone": false
++  },
++  "cases": [
++    {
++      "case": "the deposit is never paid",
++      "when": [
++        {
++          "at": "2027-01-18T14:00:00-05:00",
++          "step": "payment_context_expires",
++          "result": {
++            "booking_status": "canceled",
++            "messages": [
++              {
++                "type": "error",
++                "code": "payment_expired",
++                "content": "The payment context has expired; booking was canceled.",
++                "severity": "recoverable"
++              }
++            ]
++          }
++        }
++      ],
++      "then": {
++        "wl_ph_b": "offered",
++        "wl_ph_c": "waiting (position 2)",
++        "why": "The date is free again and the queue is still there to receive it."
++      }
++    }
++  ],
++  "wrong_answers": [
++    {
++      "behaviour": "remove every entry as soon as the hold converts",
++      "violates": "11.5.6 Queue release on confirmation",
++      "why": "If the deposit then fails the date is empty and the buyers who wanted it have been told to look elsewhere."
++    },
++    {
++      "behaviour": "leave entries waiting after the booking is confirmed",
++      "violates": "11.5.6",
++      "why": "Ben and Cy keep waiting for a date that is gone, when they should be looking for another venue."
++    },
++    {
++      "behaviour": "mark entries removed with no message",
++      "violates": "11.5.6",
++      "why": "The agent cannot tell its buyer whether they left the queue themselves or the date was booked."
++    }
++  ]
++}
+diff --git a/tests/vectors/flow/ph-flow-second-hold-position.json b/tests/vectors/flow/ph-flow-second-hold-position.json
+new file mode 100644
+index 0000000..ba044d6
+--- /dev/null
++++ b/tests/vectors/flow/ph-flow-second-hold-position.json
+@@ -0,0 +1,156 @@
++{
++  "id": "ph-flow-second-hold-position",
++  "section": "11.5.4",
++  "requirement": "waitlist-position-is-rank",
++  "kind": "flow",
++  "expect": "accept",
++  "notes": "The ranked second hold is the existing waitlist. Two more buyers queue for the provisionally held date; position is their rank among waiting buyers, and the holder is not an entry. No new rank field is needed. All durations here (max_duration PT504H, response_window PT48H, a 72-hour offer window) are example values; the extension fixes none. All names, ids and data are fictional.",
++  "given": {
++    "business_timezone": "America/New_York",
++    "profile_capabilities": {
++      "dev.usp-protocol.services.availability": [
++        {
++          "version": "2026-08-20",
++          "holds": true
++        }
++      ],
++      "dev.usp-protocol.services.waitlist": [
++        {
++          "version": "2026-08-20"
++        }
++      ],
++      "dev.usp-protocol.services.provisional_holds": [
++        {
++          "version": "2026-08-20",
++          "max_duration": "PT504H",
++          "challenge": {
++            "action": "ask_holder",
++            "response_window": "PT48H"
++          }
++        }
++      ]
++    },
++    "service": {
++      "id": "svc_example_hall_evening",
++      "type": "rental",
++      "requires_payment": true,
++      "payment_timing": "deposit_required",
++      "confirmation_mode": "auto"
++    },
++    "slot": {
++      "id": "slot_20270918_1500_main_hall",
++      "start": "2027-09-18T15:00:00-04:00",
++      "end": "2027-09-18T23:00:00-04:00",
++      "duration": "PT8H",
++      "resources": [
++        {
++          "id": "res_main_hall",
++          "type": "room",
++          "name": "Main Hall"
++        }
++      ],
++      "state": "waitlist"
++    },
++    "hold": {
++      "id": "hold_ph_001",
++      "slot_id": "slot_20270918_1500_main_hall",
++      "service_id": "svc_example_hall_evening",
++      "expires_at": "2027-01-22T23:59:00-05:00",
++      "status": "active",
++      "provisional": true,
++      "challenge": {
++        "action": "ask_holder",
++        "response_window": "PT48H"
++      }
++    }
++  },
++  "when": [
++    {
++      "at": "2027-01-11T09:00:00-05:00",
++      "step": "join_waitlist",
++      "actor": "platform_2",
++      "with": {
++        "service_id": "svc_example_hall_evening",
++        "slot_id": "slot_20270918_1500_main_hall",
++        "buyer": {
++          "first_name": "Ben",
++          "last_name": "Example",
++          "email": "ben@example.com"
++        },
++        "provisional": true
++      },
++      "result": {
++        "entry": {
++          "id": "wl_ph_b",
++          "service_id": "svc_example_hall_evening",
++          "buyer": {
++            "first_name": "Ben",
++            "last_name": "Example",
++            "email": "ben@example.com"
++          },
++          "status": "waiting",
++          "position": 1,
++          "provisional": true,
++          "created_at": "2027-01-11T09:00:00-05:00"
++        }
++      }
++    },
++    {
++      "at": "2027-01-12T12:00:00-05:00",
++      "step": "join_waitlist",
++      "actor": "platform_3",
++      "with": {
++        "service_id": "svc_example_hall_evening",
++        "slot_id": "slot_20270918_1500_main_hall",
++        "buyer": {
++          "first_name": "Cy",
++          "last_name": "Example",
++          "email": "cy@example.com"
++        },
++        "provisional": true
++      },
++      "result": {
++        "entry": {
++          "id": "wl_ph_c",
++          "service_id": "svc_example_hall_evening",
++          "buyer": {
++            "first_name": "Cy",
++            "last_name": "Example",
++            "email": "cy@example.com"
++          },
++          "status": "waiting",
++          "position": 2,
++          "provisional": true,
++          "created_at": "2027-01-12T12:00:00-05:00"
++        }
++      }
++    }
++  ],
++  "then": {
++    "http_status": 201,
++    "positions": {
++      "wl_ph_b": 1,
++      "wl_ph_c": 2
++    },
++    "holder_is_entry": false,
++    "provisional_hold_unchanged": true,
++    "what_the_agent_can_say_to_ben": "The date is held by another buyer until 2027-01-22T23:59:00-05:00. You are first in line."
++  },
++  "wrong_answers": [
++    {
++      "behaviour": "count the holder as position 1",
++      "violates": "11.5.4",
++      "why": "Ben is told he is second in line when he is next. Platforms that read position differently give the same buyer different answers."
++    },
++    {
++      "behaviour": "reject the join with slot_unavailable because the slot is held",
++      "violates": "11.5.3 and 11.5.4",
++      "why": "The second hold is lost, and with it the business's fallback if the first buyer lets the date go."
++    },
++    {
++      "behaviour": "accept the join but drop provisional",
++      "violates": "11.5.4",
++      "why": "On promotion the plain waitlist rule applies, so Ben is booked outright instead of getting a hold. See ph-flow-promotion-yields-hold."
++    }
++  ]
++}
