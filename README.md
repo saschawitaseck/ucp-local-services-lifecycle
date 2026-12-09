@@ -27,7 +27,7 @@ The UCP Local Services charter names this area for Phase 2:
 rental resource conflicts" and "waitlist position, offer expiry, and promotion"
 ([ucp#922](https://github.com/Universal-Commerce-Protocol/ucp/issues/922)).
 The charter calls USP "a strong initial starting point". We first sketched this case
-case in [ucp discussion #1198](https://github.com/Universal-Commerce-Protocol/ucp/discussions/1198).
+in [ucp discussion #1198](https://github.com/Universal-Commerce-Protocol/ucp/discussions/1198).
 
 ## Most of it already exists (a correction to our own sketch)
 
