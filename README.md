@@ -1,6 +1,9 @@
 # Provisional holds for USP: long date holds for local businesses, built from parts USP already has
 
-A draft extension (new §11.5) and nine `flow` vectors for the
+A personal draft by Sascha Witaseck, not affiliated with Wix, the USP
+governing body or the UCP project. The name comes from UCP's Local
+Services discussions, where this work started; the patch itself targets
+Wix's USP. It holds a draft extension (new §11.5) and nine `flow` vectors for the
 [Universal Scheduling Protocol](https://github.com/wix/universal-scheduling-protocol),
 as a patch on commit `c941ac7`. The repository's own checker passes on the
 patched tree, unmodified.
@@ -18,20 +21,20 @@ The same recommendation appears in §10.1.2 (`specification.md:9031`) and in
 That suits a haircut, but not every local business. A wedding or event venue,
 for example, holds a date for days or weeks while the buyer visits, reads the
 agreement and pays the deposit. A second buyer who wants the same date queues
-behind the first. When a ready buyer appears, the business may ask the first holder to decide within a
-stated time. None of this can be expressed today, so an agent either books
+behind the first. When a ready buyer appears, the business may ask the first
+holder to decide within a stated time. None of this can be expressed today, so an agent either books
 outright or says nothing.
 
 The UCP Local Services charter names this area for Phase 2:
 "Reservation and rental verticals", with acceptance vectors for "reservation and
 rental resource conflicts" and "waitlist position, offer expiry, and promotion"
 ([ucp#922](https://github.com/Universal-Commerce-Protocol/ucp/issues/922)).
-The charter calls USP "a strong initial starting point". We first sketched this case
+The charter calls USP "a strong initial starting point". I first sketched this case
 in [ucp discussion #1198](https://github.com/Universal-Commerce-Protocol/ucp/discussions/1198).
 
-## Most of it already exists (a correction to our own sketch)
+## Most of it already exists (a correction to my own sketch)
 
-Writing the vectors showed that most of our #1198 sketch duplicates parts USP
+Writing the vectors showed that most of my #1198 sketch duplicates parts USP
 already has:
 
 | #1198 sketch | Already in USP at `c941ac7` | Here |
@@ -69,7 +72,8 @@ Two details came out of writing the vectors:
   then failed (`payment_expired`), the date would sit empty
   (`ph-flow-queue-released-on-confirmation`).
 - **Durations use hours only** (`PT504H`, not `P21D`). Across a daylight-saving
-  change, "21 days" has two readings. The published `expires_at` is
+  change, "21 days" can mean 504 hours or 21 calendar days, because USP
+  has no time-zone field that settles which. The published `expires_at` is
   authoritative, and platforms never recompute it
   (`ph-flow-dst-between-hold-and-event`).
 
@@ -81,13 +85,13 @@ the patch targets USP itself. Under §2.5 that namespace belongs to the USP
 governing body, so the name is a proposal to them and should not be deployed
 before they accept it.
 
-## Verify
-
-From the directory that holds `venue-holds.patch`, in a Python virtualenv:
+## Run it in 60 seconds
 
 ```bash
+git clone https://github.com/saschawitaseck/ucp-local-services-lifecycle && cd ucp-local-services-lifecycle
 git clone https://github.com/wix/universal-scheduling-protocol usp && cd usp
 git checkout c941ac7 && git apply ../venue-holds.patch
+python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt && python tools/usp_check.py vectors
 ```
 
@@ -125,7 +129,7 @@ The vectors:
 | `ph-flow-queue-released-on-confirmation` | The queue survives until `confirmed`, and is promoted if the deposit fails |
 | `ph-flow-dst-between-hold-and-event` | A 336-hour hold across 14 March 2027 ends at 13:00 local, not 12:00; a 48-hour window is not 47 |
 
-## One thing we noticed in the checker (not changed here)
+## One thing I noticed in the checker (not changed here)
 
 For a vector's top-level `outcome_code`, `tools/usp_check.py` reads codes only
 from §9.4.2 and §11.4.9 (`tools/usp_check.py:814-815`). §9.4.2 also points to
@@ -135,6 +139,10 @@ code. These vectors therefore assert both codes inside `then.messages`, and say
 so in their `notes`. Adding the §11.1.6 and §11.5.7 windows to that tuple would
 let the checker verify them. This is related to the code-family point in
 [usp#48](https://github.com/wix/universal-scheduling-protocol/issues/48).
+
+## Status
+
+A personal draft by Sascha Witaseck for discussion, not affiliated with Wix, the USP governing body or the UCP project. Last checker run: 9 Dec 2026, on `c941ac7` with the patch applied, `vectors: ok (0 known issue(s))` ([`usp_check-output.txt`](usp_check-output.txt)). The capability name `dev.usp-protocol.services.provisional_holds` is a proposal to the USP governing body.
 
 ## Out of scope
 
@@ -156,4 +164,4 @@ let the checker verify them. This is related to the code-family point in
 Apache-2.0, the same as USP. The patch modifies Apache-2.0 files in that
 repository, and the new files are offered under the same licence.
 
-Sascha Witaseck, Carver (meetcarver.com). Carver's goal is to be the thing every local business runs on.
+Made by Sascha Witaseck, who is building [Carver](https://meetcarver.com) for local business owners, starting with wedding venues.
