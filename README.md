@@ -164,4 +164,4 @@ A personal draft by Sascha Witaseck for discussion, not affiliated with Wix, the
 Apache-2.0, the same as USP. The patch modifies Apache-2.0 files in that
 repository, and the new files are offered under the same licence.
 
-Made by Sascha Witaseck, who is building [Carver](https://meetcarver.com), the all-in-one platform local businesses run on, starting with wedding venues.
+Made by Sascha Witaseck, who is building [Carver](https://meetcarver.com), the all-in-one platform local businesses run on.
